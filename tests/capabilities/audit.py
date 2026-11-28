@@ -283,7 +283,7 @@ def compiled(sources: SourceBundle) -> dict[str, object]:
     claude_tools = fold_edit_write(permissions.tools, "Claude")[0]
     opencode_tools = fold_edit_write(permissions.tools, "OpenCode")[0]
     settings = dict(
-        claude._permission_values(
+        claude.permission_values(
             sources, claude_tools, {"allow": [], "ask": [], "deny": []}
         )
     )

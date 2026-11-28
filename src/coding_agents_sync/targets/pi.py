@@ -53,9 +53,8 @@ from .support import (
     markdown,
     mcp_servers,
     mcp_tool_decisions,
-    native_patch,
+    native_inputs,
     one_of,
-    raw_files,
     shared_skill,
     shared_skills_root,
     skill_tree,
@@ -249,13 +248,7 @@ def _unwrap_extension(root: Path, permissions: PermissionSource) -> list[OwnedFi
             root,
             structured=False,
         ),
-        OwnedFile(
-            directory / UNWRAP_NAME,
-            unwrap_binary(),
-            root,
-            structured=False,
-            executable=True,
-        ),
+        unwrap_binary(directory / UNWRAP_NAME, root),
         rules,
     ]
 
@@ -489,34 +482,22 @@ def compile_pi(ctx: SyncContext, sources: SourceBundle) -> Plan:
                     [shared],
                 )
             )
-    patches: list[NativePatch] = []
-    for target, path, name in (
-        ("pi", settings, "pi-settings"),
-        ("pi-mcp", mcp_config, "pi-mcp"),
-        ("pi-permissions", permission_config, "pi-permissions"),
-        ("pi-autoformat", autoformat_config, "pi-autoformat"),
-    ):
-        patch, issues = native_patch(
-            config_root=ctx.config_root, target=target, path=path, patch_name=name
-        )
-        diagnostics.extend(issues)
-        patches.append(patch)
-    _validate_permission_patch(patches[2])
-    raw, raw_tree, raw_issues = raw_files(
+    native = native_inputs(
         config_root=ctx.config_root,
         target="pi",
         root=root,
-        excluded=(
-            Path("settings.json"),
-            Path("mcp.json"),
-            PERMISSION_CONFIG,
-            AUTOFORMAT_CONFIG,
+        surfaces=(
+            ("pi", settings, "pi-settings"),
+            ("pi-mcp", mcp_config, "pi-mcp"),
+            ("pi-permissions", permission_config, "pi-permissions"),
+            ("pi-autoformat", autoformat_config, "pi-autoformat"),
         ),
     )
+    _validate_permission_patch(native.patches[2])
     return Plan(
-        tuple((*files, *raw)),
-        tuple((*trees, raw_tree)),
+        tuple((*files, *native.raw)),
+        tuple((*trees, native.raw_tree)),
         tuple(native_values),
-        tuple(patches),
-        tuple((*diagnostics, *raw_issues)),
+        tuple(native.patches),
+        tuple((*diagnostics, *native.diagnostics)),
     )

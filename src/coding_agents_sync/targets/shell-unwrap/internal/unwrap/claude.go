@@ -215,53 +215,82 @@ const unprompted = "prompts are off, so rewrite the command for the allow rules,
 // to Claude, which would prompt unless Claude's own rules allow it, is denied
 // with its reason instead.
 func (r Rules) Decide(script, cwd string) *Decision {
-	decision := r.decide(script, cwd)
-	if r.Policy.Prompts != "deny" {
-		return decision
-	}
-	switch {
-	case decision == nil:
-		reason := r.Why(script, cwd)
-		if reason == "" {
-			reason = "no allow rule covers the command"
-		}
-		return &Decision{Decision: "deny", Reason: "shell-unwrap: " + reason + "; " + unprompted, Advice: true}
-	case decision.Decision == "ask":
-		return &Decision{Decision: "deny", Reason: decision.Reason + "; " + unprompted, Advice: true}
-	}
+	decision, _ := r.decideWithReason(script, cwd)
 	return decision
 }
 
+// antigravityDecisions are Antigravity's spellings of a decision: an allow
+// still yields to the user's own deny and ask rules, and an ask prompts even
+// where an "always allow" grant or allow rule would pass the command.
+var antigravityDecisions = map[string]string{"allow": "auto_approve", "ask": "force_ask", "deny": "deny"}
+
+// AntigravityDecision is Antigravity's decision for script, in its own
+// spelling: Decide, except that a command it leaves to the host gets `ask`,
+// which an "always allow" grant still passes, since the hook is the whole
+// command policy there.
+func (r Rules) AntigravityDecision(script, cwd string) Decision {
+	decision, why := r.decideWithReason(script, cwd)
+	if decision == nil {
+		return Decision{Decision: "ask", Reason: why}
+	}
+	return Decision{Decision: antigravityDecisions[decision.Decision], Reason: decision.Reason}
+}
+
+// decideWithReason is Decide, with the reason a command it leaves to the
+// host is not allowed.
+func (r Rules) decideWithReason(script, cwd string) (*Decision, string) {
+	decision, why := r.decide(script, cwd)
+	if r.Policy.Prompts != "deny" {
+		return decision, leftReason(why)
+	}
+	switch {
+	case decision == nil:
+		return &Decision{Decision: "deny", Reason: leftReason(why) + "; " + unprompted, Advice: true}, ""
+	case decision.Decision == "ask":
+		return &Decision{Decision: "deny", Reason: decision.Reason + "; " + unprompted, Advice: true}, ""
+	}
+	return decision, ""
+}
+
+// leftReason is why a command left to the host is not allowed.
+func leftReason(why string) string {
+	if why == "" {
+		why = "no allow rule covers the command"
+	}
+	return "shell-unwrap: " + why
+}
+
 // decide is Decide before the policy's `prompts`: the guards on every command
-// as written, then the zsh analysis.
-func (r Rules) decide(script, cwd string) *Decision {
+// as written, then the zsh analysis. For a command it leaves to the host, it
+// gives the analysis's reason instead.
+func (r Rules) decide(script, cwd string) (*Decision, string) {
 	all := Guarded(script)
 	for _, command := range all {
 		if message := r.Denied(command); message != "" {
-			return &Decision{Decision: "deny", Reason: message}
+			return &Decision{Decision: "deny", Reason: message}, ""
 		}
 	}
 	for _, command := range all {
 		if spelling := r.Asked(command); spelling != "" {
-			return &Decision{Decision: "ask", Reason: "shell-unwrap: `" + spelling + "` needs approval"}
+			return &Decision{Decision: "ask", Reason: "shell-unwrap: `" + spelling + "` needs approval"}, ""
 		}
 	}
 	result := r.Verdict(script, cwd)
 	switch result.decision {
 	case "":
-		return nil
+		return nil, result.message
 	case "advise":
 		// Denied with the advice, since otherwise it would prompt.
-		return &Decision{Decision: "deny", Reason: result.message, Advice: true}
+		return &Decision{Decision: "deny", Reason: result.message, Advice: true}, ""
 	case "restructure":
 		// Left to Claude unless the policy asks for the rewrite; either way it
 		// would prompt, so bypass mode drops it as it does the advice.
 		if r.Policy.Restructure != "deny" && r.Policy.Restructure != "ask" {
-			return nil
+			return nil, result.message
 		}
-		return &Decision{Decision: r.Policy.Restructure, Reason: "shell-unwrap: " + result.message, Advice: true}
+		return &Decision{Decision: r.Policy.Restructure, Reason: "shell-unwrap: " + result.message, Advice: true}, ""
 	}
-	return &Decision{Decision: result.decision, Reason: result.message}
+	return &Decision{Decision: result.decision, Reason: result.message}, ""
 }
 
 // asTest is `[ … ]` spelled as the `test …` it is, so the rules for `test`

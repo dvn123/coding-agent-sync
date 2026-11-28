@@ -79,11 +79,14 @@ def _parse(surface: _Surface) -> MutableMapping[str, Any]:
     if not surface.path.exists():
         return tomlkit.document() if surface.format == "toml" else {}
     try:
-        parsed = (
-            tomlkit.parse(surface.path.read_text(encoding="utf-8"))
-            if surface.format == "toml"
-            else json.loads(surface.path.read_text(encoding="utf-8"))
-        )
+        text = surface.path.read_text(encoding="utf-8")
+        if surface.format == "toml":
+            parsed = tomlkit.parse(text)
+        # Antigravity creates its MCP config as an empty file.
+        elif not text.strip():
+            return {}
+        else:
+            parsed = json.loads(text)
     except OSError, ValueError:
         raise NativeConfigError(f"invalid native config: {surface.path}") from None
     if not isinstance(parsed, MutableMapping):

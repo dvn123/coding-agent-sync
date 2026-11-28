@@ -1,5 +1,6 @@
 import stat
 from collections.abc import Iterable, Iterator, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -223,6 +224,16 @@ def skill_tree(skill: Any, root: Path, meta: Mapping[str, Any]) -> OwnedTree:
     )
 
 
+def command_tree(command: Any, root: Path, meta: Mapping[str, Any]) -> OwnedTree:
+    """A command as a skill below `root`: its body alone, `meta` as its
+    frontmatter."""
+    return OwnedTree(
+        root / command.stem,
+        ((Path("SKILL.md"), markdown(meta, command.body)),),
+        root,
+    )
+
+
 def markdown(meta: Mapping[str, Any], body: str) -> bytes:
     header = yaml.safe_dump(dict(meta), sort_keys=False, allow_unicode=True).rstrip()
     return f"---\n{header}\n---\n\n{body.rstrip()}\n".encode()
@@ -312,3 +323,47 @@ def raw_files(
             )
         )
     return tuple(files), declaration, tuple(diagnostics)
+
+
+@dataclass(frozen=True, slots=True)
+class NativeInputs:
+    patches: list[NativePatch]
+    raw: tuple[OwnedFile, ...]
+    raw_tree: OwnedTree
+    diagnostics: tuple[Diagnostic, ...]
+
+
+def native_inputs(
+    *,
+    config_root: Path,
+    target: str,
+    root: Path,
+    surfaces: Iterable[tuple[str, Path, str]],
+    also_excluded: Iterable[Path] = (),
+) -> NativeInputs:
+    """The patch for each `(native target, path, patch name)` surface, and the
+    raw files below `root`, which may not shadow a patched file there or one
+    of `also_excluded`."""
+    patches: list[NativePatch] = []
+    diagnostics: list[Diagnostic] = []
+    surfaces = tuple(surfaces)
+    for native_target, path, name in surfaces:
+        patch, issues = native_patch(
+            config_root=config_root, target=native_target, path=path, patch_name=name
+        )
+        patches.append(patch)
+        diagnostics.extend(issues)
+    raw, raw_tree, issues = raw_files(
+        config_root=config_root,
+        target=target,
+        root=root,
+        excluded=(
+            *(
+                path.relative_to(root)
+                for _, path, _ in surfaces
+                if path.is_relative_to(root)
+            ),
+            *also_excluded,
+        ),
+    )
+    return NativeInputs(patches, raw, raw_tree, (*diagnostics, *issues))

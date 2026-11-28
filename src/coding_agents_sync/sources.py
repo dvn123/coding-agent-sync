@@ -20,7 +20,7 @@ from pydantic import (
 
 from .io import load_yaml, split_frontmatter
 
-type ToolName = Literal["claude", "cursor", "opencode", "codex", "pi"]
+type ToolName = Literal["claude", "cursor", "opencode", "codex", "pi", "antigravity"]
 TOOL_NAMES: frozenset[str] = frozenset(get_args(ToolName.__value__))
 RESERVED_RULE_STEMS: frozenset[str] = frozenset({"coding-agents-global"})
 

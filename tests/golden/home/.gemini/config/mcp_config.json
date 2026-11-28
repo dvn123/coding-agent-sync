@@ -1,0 +1,20 @@
+{
+  "mcpServers": {
+    "fixture-local": {
+      "command": "fixture-mcp",
+      "args": [
+        "--stdio"
+      ],
+      "env": {
+        "FIXTURE_MODE": "neutral"
+      },
+      "disabledTools": [
+        "erase"
+      ]
+    },
+    "fixture-optional": {
+      "url": "https://optional.example.test/mcp",
+      "disabled": true
+    }
+  }
+}

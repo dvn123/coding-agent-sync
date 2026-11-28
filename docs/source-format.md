@@ -83,7 +83,8 @@ empty file is an empty source.
 named target profiles; a profile without a `model` makes the agent inherit
 the invoking session's model. Each profile may set only `model` and `effort` for
 `claude`, `opencode`, `pi`, and optionally `codex`, and only `model` for `cursor`,
-whose model slugs carry the effort (`claude-sonnet-5-5-medium`). Codex effort
+whose model slugs carry the effort (`claude-sonnet-5-5-medium`). Antigravity
+agents always inherit the session's model. Codex effort
 values are model-defined strings; the other profiles use the portable effort
 vocabulary.
 An absent `codex` entry preserves existing native agent model settings. An
@@ -95,7 +96,7 @@ marker so it follows the parent conversation rather than Claude's model-order
 fallback.
 
 `only` is an optional list of target names (`claude`, `cursor`, `codex`,
-`opencode`, `pi`). Absent or empty means every target that supports the kind receives
+`opencode`, `pi`, `antigravity`). Absent or empty means every target that supports the kind receives
 the artifact. A non-empty list restricts emission to those targets: compilers
 skip emit and omit checks for every other target, and any `targets.<name>`
 block outside the list is an error. Prefer `only` when guidance is
@@ -114,7 +115,8 @@ the exception: `enabled: false` still registers it, switched off, as
 
 The compiler projects a canonical field only where its semantics match, and
 a field that changes behavior needs an omission where a target cannot carry
-it: agent `background` on Codex and OpenCode, agent `effort` on Cursor. Fields
+it: agent `background` on Codex and OpenCode, agent `effort` on Cursor and
+Antigravity. Fields
 that only describe or narrow an artifact are dropped silently where a target
 has no counterpart: skill `license` and `paths` (Codex, OpenCode, and Pi offer
 the skill everywhere), and agent `color` on Codex, Cursor, and Pi. Codex projects every
@@ -141,15 +143,16 @@ skill whose `only` leaves out any of the four is written to each receiving
 target's own skills directory instead, and so is a command, since OpenCode
 serves commands natively. Readers that need a frontmatter key to differ, such
 as a target-native `description`, cannot share a copy: the compiler rejects
-the skill until `only` splits it. Claude reads only `<home>/.claude/skills`.
+the skill until `only` splits it. Claude reads only `<home>/.claude/skills`,
+and Antigravity only `<home>/.gemini/config/skills`.
 
 ### Commands
 
 `execution.agent` asks Claude and OpenCode to invoke a named subagent.
 `execution.subtask: true` asks each to run the command as an isolated subtask.
-Codex and Cursor receive a command as a skill the model cannot invoke by
-itself, and Pi as a prompt template; all three require `omit: [execution]` for
-either field. A command and a skill
+Codex, Cursor, and Antigravity receive a command as a skill the model cannot
+invoke by itself, and Pi as a prompt template; all four require
+`omit: [execution]` for either field. A command and a skill
 of the same name are rejected on every target that serves commands as skills.
 Prefer `only: [claude, opencode]` when delegation matters more than reaching
 the other hosts.
@@ -164,7 +167,10 @@ file-writing tool), `webfetch`, `websearch`, and `delegate` (spawning another
 agent). Claude adds the matching tools to `disallowedTools` ahead of any
 native ones, and OpenCode adds a deny rule per entry ahead of its native
 `permissions`. Pi lowers `shell` and `edit` into the agent's `permission:` map
-and needs nothing for the rest, as the Pi target reference describes. Cursor carries `edit` as `readonly: true`, which also blocks
+and needs nothing for the rest, as the Pi target reference describes.
+Antigravity leaves each entry's tools out of the agent's `tools` list; one
+tool both searches and fetches, so `webfetch` or `websearch` removes both.
+Cursor carries `edit` as `readonly: true`, which also blocks
 other write operations, and Codex carries `shell` as `features.shell_tool =
 false`; each still applies what it can and needs `omit: [deny]` for the rest,
 because a Cursor agent lists only the tools it may use and a Codex role keeps
@@ -353,6 +359,7 @@ targets:
 | Cursor | the fields under `mcpServers/<id>` in `<home>/.cursor/mcp.json` |
 | OpenCode | `mcp/servers/<id>` as `type: local` with one `command` array and `environment`, or `type: remote` with `url` |
 | Pi | the fields under `mcpServers/<id>` in `<home>/.pi/agent/mcp.json`, plus the source `description` |
+| Antigravity | the fields under `mcpServers/<id>` in `<home>/.gemini/config/mcp_config.json` |
 
 | Target | `tools` lowering |
 | --- | --- |
@@ -361,6 +368,7 @@ targets:
 | Cursor | an allow joins `mcpAllowlist` as `<id>:<tool>` in `permissions.json`; an unlisted tool asks; a deny needs `tools` in `targets.cursor.omit` |
 | OpenCode | `{action: <id>_<tool>, resource: "*", effect}` after the policy's rules in `permissions` |
 | Pi | `<id>:<tool>` in the permission system's `permission/mcp` map; a deny also hides the tool |
+| Antigravity | an allow or ask becomes `mcp(<id>/<tool>)` in the CLI's `permissions`; a deny joins `mcpServers/<id>/disabledTools`, which hides the tool |
 
 `enabled: false` registers a server that starts off, for a session to turn on.
 Its `tools` decisions still lower, so that session keeps them.
@@ -372,6 +380,7 @@ Its `tools` decisions still lower, so that session keeps them.
 | Cursor | unsupported: the on/off state is per project, outside `mcp.json`; needs `enabled` in `targets.cursor.omit`, and the server stays on | the MCP toggle in Cursor, saved for that project |
 | OpenCode | `mcp/servers/<id>/disabled: true` | the MCP servers dialog, space on the server |
 | Pi | `mcpServers/<id>/enabled: false` | none per session: `/mcp`, "Enable in this project" in a trusted project, which writes a `.pi/mcp.json` override; a plain enable rewrites the owned `enabled` in `~/.pi/agent/mcp.json`, and the next sync refuses it |
+| Antigravity | `mcpServers/<id>/disabled: true` | none per session: `agy mcp enable` rewrites the owned `disabled` in `mcp_config.json`, and the next sync refuses it |
 
 The compiler owns only these leaf pointers, so a patch keeps the settings
 beside them: server default approval modes, enablement, and OAuth. A value a
@@ -382,7 +391,7 @@ through the target's environment interpolation or native login.
 ## Target blocks
 
 `targets` is a mapping whose only keys are `claude`, `cursor`, `codex`,
-`opencode`, and `pi`. A target block has exactly these optional mappings:
+`opencode`, `pi`, and `antigravity`. A target block has exactly these optional mappings:
 
 ```yaml
 targets:
@@ -447,6 +456,7 @@ surface. Current native-pointer exclusions are:
 | Codex | `<home>/.codex` | `config.toml`, `rules/coding-agents.rules` |
 | OpenCode V1 | `<home>/.config/opencode` | `opencode.json` |
 | Pi | `<home>/.pi/agent` | `settings.json`, `mcp.json`, `extensions/pi-permission-system/config.json`, `extensions/pi-autoformat/config.json` |
+| Antigravity | `<home>/.gemini/config` | `mcp_config.json`, `hooks.json`, `config.json` |
 
 Use a raw file when a complete target-native artifact cannot be represented by
 typed fields. It produces an explicit warning, not an implicit compatibility
@@ -473,6 +483,10 @@ be mode `0600`. The named patch surfaces are:
 | `pi-mcp` | `<home>/.pi/agent/mcp.json` |
 | `pi-permissions` | `<home>/.pi/agent/extensions/pi-permission-system/config.json` |
 | `pi-autoformat` | `<home>/.pi/agent/extensions/pi-autoformat/config.json` |
+| `antigravity-cli-settings` | `<home>/.gemini/antigravity-cli/settings.json` |
+| `antigravity-mcp` | `<home>/.gemini/config/mcp_config.json` |
+| `antigravity-hooks` | `<home>/.gemini/config/hooks.json` |
+| `antigravity-app` | `<home>/.gemini/config/config.json` |
 
 Patches operate on named JSON/TOML pointers and preserve unnamed native
 fields. A top-level `enabled: false` makes a patch write nothing, so the

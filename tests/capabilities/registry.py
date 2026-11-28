@@ -17,6 +17,7 @@ TARGETS = {
     )
 }
 TARGETS["cursor-desktop"] = Target("cursor-desktop", "", None)
+TARGETS["antigravity"] = Target("antigravity", "agy", ("agy", "update"))
 
 CASES = (
     Case(
@@ -716,6 +717,53 @@ CASES = (
         expected=Support.UNSUPPORTED,
         surfaces=("pi.tools",),
     ),
+    Case(
+        "antigravity.loading",
+        "antigravity",
+        "targets/test_antigravity_loading.py",
+        surfaces=(
+            "antigravity.instructions",
+            "antigravity.rules",
+            "antigravity.skills",
+            "antigravity.agents",
+        ),
+        evidence_kind=EvidenceKind.COMPILER_E2E,
+    ),
+    Case(
+        "antigravity.agent-tools",
+        "antigravity",
+        "targets/test_antigravity_loading.py",
+        surfaces=("antigravity.agents",),
+        evidence_kind=EvidenceKind.COMPILER_E2E,
+    ),
+    *(
+        Case(
+            f"antigravity.{name}",
+            "antigravity",
+            "targets/test_antigravity_permissions.py",
+            surfaces=("antigravity.permissions", "antigravity.hooks"),
+            evidence_kind=EvidenceKind.COMPILER_E2E,
+        )
+        for name in ("command-policy", "file-permissions")
+    ),
+    Case(
+        "antigravity.file-globs",
+        "antigravity",
+        "targets/test_antigravity_permissions.py",
+        expected=Support.UNSUPPORTED,
+        surfaces=("antigravity.file-globs",),
+    ),
+    *(
+        Case(
+            f"antigravity.{name}",
+            "antigravity",
+            "targets/test_antigravity_loading.py",
+            expected=Support.UNSUPPORTED,
+            surfaces=(f"antigravity.{name}",),
+            evidence_kind=EvidenceKind.INSTALLED_STATIC,
+        )
+        for name in ("skill-execution", "agent-effort", "web-search-gate")
+    ),
 )
 
 
@@ -831,6 +879,28 @@ SURFACES = (
             "mcp-oauth",
             "mcp-allowlist",
             "mcp-enablement",
+        ),
+    ),
+    *_surfaces(
+        "antigravity",
+        SurfaceManagement.GENERATED,
+        ("instructions", "rules", "skills", "agents", "mcp", "permissions"),
+    ),
+    *_surfaces(
+        "antigravity",
+        SurfaceManagement.PATCH_ONLY,
+        ("settings", "hooks"),
+    ),
+    *_surfaces(
+        "antigravity",
+        SurfaceManagement.UNMANAGED,
+        (
+            "skill-execution",
+            "agent-effort",
+            "file-globs",
+            "web-search-gate",
+            "app-permissions",
+            "plugins",
         ),
     ),
     *_surfaces(

@@ -532,9 +532,15 @@ def unwrap_binary_path() -> Path:
     return binary
 
 
-def unwrap_binary() -> bytes:
-    """The shell-unwrap binary's bytes, to install in a target."""
-    return unwrap_binary_path().read_bytes()
+def unwrap_binary(script: Path, manifest_root: Path) -> OwnedFile:
+    """The shell-unwrap binary, installed at `script`."""
+    return OwnedFile(
+        script,
+        unwrap_binary_path().read_bytes(),
+        manifest_root,
+        structured=False,
+        executable=True,
+    )
 
 
 def unwrap_command(
@@ -580,15 +586,28 @@ def unwrap_rules_file(
     if not any(guards.values()):
         return None
     rules = {
-        "permissions": {
-            bucket: [f"Bash({pattern})" for pattern in patterns]
-            for bucket, patterns in guards.items()
-        },
+        bucket: [f"Bash({pattern})" for pattern in patterns]
+        for bucket, patterns in guards.items()
+    }
+    return unwrap_rules(path, manifest_root, rules, permissions, entries)
+
+
+def unwrap_rules(
+    path: Path,
+    manifest_root: Path,
+    rules: Mapping[str, Any],
+    permissions: PermissionSource,
+    entries: Callable[[PermissionSource], Iterable[tuple[str, str, str]]],
+) -> OwnedFile:
+    """The `shell-unwrap.json` with `rules`, a Claude `permissions` object,
+    the denies' reasons, and the policy."""
+    document: dict[str, Any] = {
+        "permissions": rules,
         "reasons": deny_reasons(permissions, entries),
     }
     if policy := unwrap_policy(permissions):
-        rules["policy"] = policy
-    text = json.dumps(rules, indent=2, sort_keys=True) + "\n"
+        document["policy"] = policy
+    text = json.dumps(document, indent=2, sort_keys=True) + "\n"
     return OwnedFile(path, text.encode(), manifest_root)
 
 

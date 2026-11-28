@@ -29,7 +29,6 @@ from ..output.plan import (
     NativePatch,
     NativeValue,
     OwnedFile,
-    OwnedTree,
     Plan,
 )
 from ..sources import (
@@ -65,14 +64,14 @@ from .permissions import (
 )
 from .support import (
     collision_error,
+    command_tree,
     declared_trees,
     frontmatter,
     markdown,
     mcp_servers,
     mcp_tool_decisions,
-    native_patch,
+    native_inputs,
     one_of,
-    raw_files,
     skill_collisions,
     skill_tree,
     with_skill_scripts,
@@ -297,7 +296,7 @@ def _unwrap_hook(script: Path) -> dict[str, Any]:
     }
 
 
-def _permission_values(
+def permission_values(
     sources: SourceBundle,
     tools: Mapping[PermissionTool, Decision],
     mcp: Mapping[Decision, list[str]],
@@ -531,13 +530,7 @@ def compile_claude(ctx: SyncContext, sources: SourceBundle) -> Plan:
             command.path, canonical, resolved.native, resolved.raw
         )
         diagnostics.extend(issues)
-        trees.append(
-            OwnedTree(
-                root / "skills" / command.stem,
-                ((Path("SKILL.md"), markdown(meta, command.body)),),
-                root / "skills",
-            )
-        )
+        trees.append(command_tree(command, root / "skills", meta))
     agents, issues = resolve("claude", sources.agents, ClaudeAgentNative)
     diagnostics.extend(issues)
     for resolved in agents:
@@ -591,9 +584,7 @@ def compile_claude(ctx: SyncContext, sources: SourceBundle) -> Plan:
         if note := folded[1]:
             diagnostics.append(Diagnostic("warning", note, permissions.paths[0]))
         script = root / UNWRAP_HOOK_PATH
-        files.append(
-            OwnedFile(script, unwrap_binary(), root, structured=False, executable=True)
-        )
+        files.append(unwrap_binary(script, root))
         files.extend(unwrap_reasons_file(root, permissions, shell_entries))
         hook_values.append(
             NativeValue(
@@ -611,10 +602,10 @@ def compile_claude(ctx: SyncContext, sources: SourceBundle) -> Plan:
         mcp_rules[decision].append(f"mcp__{server}__{tool}")
     registered = [(server, fields) for server, fields in servers if server.enabled]
     optional = [(server, fields) for server, fields in servers if not server.enabled]
-    permission_values = (
+    settings_values = (
         *(
             NativeValue("claude", root / "settings.json", pointer, value)
-            for pointer, value in _permission_values(sources, folded[0], mcp_rules)
+            for pointer, value in permission_values(sources, folded[0], mcp_rules)
         ),
         *hook_values,
         *(
@@ -628,30 +619,26 @@ def compile_claude(ctx: SyncContext, sources: SourceBundle) -> Plan:
             for key, value in _claude_server(fields).items()
         ),
     )
-    patches = []
-    for target, path, patch_name in (
-        ("claude", root / "settings.json", "claude-settings"),
-        ("claude-mcp", ctx.home / ".claude.json", "claude-mcp"),
-    ):
-        patch, issues = native_patch(
-            config_root=ctx.config_root, target=target, path=path, patch_name=patch_name
-        )
-        if target == "claude-mcp" and optional:
-            patch, optional_files, issues_ = _optional_servers(patch, optional, root)
-            files.extend(optional_files)
-            diagnostics.extend(issues_)
-        patches.append(patch)
-        diagnostics.extend(issues)
-    raw, raw_tree, issues = raw_files(
+    native = native_inputs(
         config_root=ctx.config_root,
         target="claude",
         root=root,
-        excluded=(Path("settings.json"),),
+        surfaces=(
+            ("claude", root / "settings.json", "claude-settings"),
+            ("claude-mcp", ctx.home / ".claude.json", "claude-mcp"),
+        ),
     )
+    patches = native.patches
+    if optional:
+        patches[1], optional_files, issues = _optional_servers(
+            patches[1], optional, root
+        )
+        files.extend(optional_files)
+        diagnostics.extend(issues)
     return Plan(
-        tuple((*files, *raw)),
-        tuple((*trees, raw_tree)),
-        permission_values,
+        tuple((*files, *native.raw)),
+        tuple((*trees, native.raw_tree)),
+        settings_values,
         tuple(patches),
-        tuple(diagnostics + list(issues)),
+        tuple((*diagnostics, *native.diagnostics)),
     )

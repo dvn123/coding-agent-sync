@@ -53,9 +53,8 @@ from .support import (
     markdown,
     mcp_servers,
     mcp_tool_decisions,
-    native_patch,
+    native_inputs,
     one_of,
-    raw_files,
     shared_skill,
     skill_tree,
     with_skill_scripts,
@@ -437,15 +436,7 @@ def compile_opencode(ctx: SyncContext, sources: SourceBundle) -> Plan:
             )
         )
         # The plugin asks the binary, one directory above it, for its reviews.
-        files.append(
-            OwnedFile(
-                root / UNWRAP_NAME,
-                unwrap_binary(),
-                root,
-                structured=False,
-                executable=True,
-            )
-        )
+        files.append(unwrap_binary(root / UNWRAP_NAME, root))
         files.extend(unwrap_reasons_file(root, permissions, shell_entries))
     rules_glob = f"~/{(root / 'rules').relative_to(ctx.home).as_posix()}/*.md"
     servers, issues = mcp_servers(sources, "opencode")
@@ -467,24 +458,17 @@ def compile_opencode(ctx: SyncContext, sources: SourceBundle) -> Plan:
             else ()
         ),
     )
-    patch, issues = native_patch(
-        config_root=ctx.config_root,
-        target="opencode",
-        path=config,
-        patch_name="opencode",
-    )
-    diagnostics.extend(issues)
-    _validate_patches([patch])
-    raw, raw_tree, raw_issues = raw_files(
+    native = native_inputs(
         config_root=ctx.config_root,
         target="opencode",
         root=root,
-        excluded=(Path("opencode.json"),),
+        surfaces=(("opencode", config, "opencode"),),
     )
+    _validate_patches(native.patches)
     return Plan(
-        tuple((*files, *raw)),
-        tuple((*trees, raw_tree)),
+        tuple((*files, *native.raw)),
+        tuple((*trees, native.raw_tree)),
         native_values,
-        (patch,),
-        tuple((*diagnostics, *raw_issues)),
+        tuple(native.patches),
+        tuple((*diagnostics, *native.diagnostics)),
     )

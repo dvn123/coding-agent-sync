@@ -3,6 +3,9 @@ description: Neutral fixture agent.
 effort: high
 color: blue
 targets:
+  antigravity:
+    omit:
+      - effort
   claude:
     native:
       tools: Read

@@ -9,6 +9,7 @@ fails and names the limitation for removal.
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from .sources import (
@@ -68,7 +69,66 @@ def _directories(permissions: PermissionSource) -> bool:
     )
 
 
+def antigravity_path(pattern: str, home: Path) -> str | None:
+    """A path pattern as an Antigravity file rule's target, an exact path or a
+    directory covering everything below it, or None when it needs a glob:
+    Antigravity matches none (`antigravity.file-globs`)."""
+    path = pattern.removesuffix("/**")
+    if path.startswith("~/"):
+        path = (home / path.removeprefix("~/")).as_posix()
+    if not path.startswith("/") or any(character in path for character in "*?["):
+        return None
+    return path
+
+
+def _antigravity_globbed(permissions: PermissionSource) -> bool:
+    workspace = permissions.workspace
+    return any(
+        antigravity_path(pattern, Path("/")) is None
+        for pattern in (
+            *permissions.secret_paths,
+            *workspace.allow,
+            *workspace.ask,
+            *workspace.deny,
+            *workspace.edit_ask,
+        )
+    )
+
+
 LIMITATIONS = (
+    Limitation(
+        "antigravity",
+        PermissionSource,
+        "secret_paths",
+        "Antigravity file rules match an exact path or a directory, never a "
+        "glob, so a `**/` or wildcard path reaches only the shell guards.",
+        _antigravity_globbed,
+        probe="antigravity.file-globs",
+    ),
+    Limitation(
+        "antigravity",
+        PermissionSource,
+        "tools",
+        "Antigravity has no permission action for web search.",
+        lambda permissions: permissions.tools.get("websearch", "allow") != "allow",
+        probe="antigravity.web-search-gate",
+    ),
+    Limitation(
+        "antigravity",
+        CommandSource,
+        "execution",
+        "Antigravity skills have no delegated execution.",
+        _delegated,
+        probe="antigravity.skill-execution",
+    ),
+    Limitation(
+        "antigravity",
+        AgentSource,
+        "effort",
+        "Antigravity agent files have no effort field.",
+        lambda agent: agent.effort is not None,
+        probe="antigravity.agent-effort",
+    ),
     Limitation(
         "codex",
         CommandSource,

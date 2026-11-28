@@ -132,11 +132,10 @@ def _command_output(*command: str, timeout: int = 15) -> str:
     return (result.stdout or result.stderr).strip()
 
 
-# The account's own home, not the sandbox HOME each test runs under.
-CURSOR_RUNTIME_CACHE = (
-    Path(pwd.getpwuid(os.getuid()).pw_dir)
-    / "Library/Caches/coding-agents-capabilities/cursor"
-)
+# The account's own home, not the sandbox HOME each test runs under: where
+# the signed-in agents keep their logins.
+ACCOUNT_HOME = Path(pwd.getpwuid(os.getuid()).pw_dir)
+CURSOR_RUNTIME_CACHE = ACCOUNT_HOME / "Library/Caches/coding-agents-capabilities/cursor"
 
 
 def resolve_cursor_local(*, allow_download: bool = False) -> tuple[Path | None, str]:

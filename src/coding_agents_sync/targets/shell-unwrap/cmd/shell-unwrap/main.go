@@ -1,10 +1,11 @@
 // Command shell-unwrap applies shell permission rules to wrapped commands as
-// a Claude Code, Codex or Cursor hook, and serves the OpenCode plugin and the
-// Pi extension. The host is the first argument rather than read from the
-// payload: a payload that fails to parse cannot name its host, and the hosts
-// fail differently, Claude and Cursor by asking and Codex by denying.
+// an Antigravity, Claude Code, Codex or Cursor hook, and serves the OpenCode
+// plugin and the Pi extension. The host is the first argument rather than read
+// from the payload: a payload that fails to parse cannot name its host, and
+// the hosts fail differently, Claude and Cursor by asking, Codex by denying,
+// and Antigravity by blocking the call.
 //
-//	shell-unwrap claude|codex|cursor           a hook: event on stdin, decision on stdout
+//	shell-unwrap antigravity|claude|codex|cursor a hook: event on stdin, decision on stdout
 //	shell-unwrap opencode review|explain|batch the OpenCode plugin's review, JSON in and out
 //	shell-unwrap spellings [COMMAND...]        every spelling the guards read in each argument, or each command in a JSON array on stdin
 //	shell-unwrap decide HOST SETTINGS          a host's decision for each {script, cwd} in a JSON array on stdin
@@ -29,18 +30,19 @@ const (
 )
 
 var hosts = map[string]func() error{
-	"claude":    claude,
-	"codex":     codex,
-	"cursor":    cursor,
-	"opencode":  opencode,
-	"spellings": spellings,
-	"decide":    decide,
-	"why":       why,
+	"antigravity": antigravity,
+	"claude":      claude,
+	"codex":       codex,
+	"cursor":      cursor,
+	"opencode":    opencode,
+	"spellings":   spellings,
+	"decide":      decide,
+	"why":         why,
 }
 
 func main() {
 	if len(os.Args) < 2 || hosts[os.Args[1]] == nil {
-		fmt.Fprintln(os.Stderr, "usage: shell-unwrap claude|codex|cursor|opencode|spellings|decide|why")
+		fmt.Fprintln(os.Stderr, "usage: shell-unwrap antigravity|claude|codex|cursor|opencode|spellings|decide|why")
 		os.Exit(2)
 	}
 	if err := hosts[os.Args[1]](); err != nil {
@@ -196,6 +198,45 @@ func cursor() error {
 		return write(struct{}{})
 	}
 	return write(cursorVerdict{decision.Decision, decision.Reason, decision.Reason})
+}
+
+type antigravityVerdict struct {
+	Decision string `json:"decision"`
+	Reason   string `json:"reason,omitempty"`
+}
+
+// antigravity is the Antigravity PreToolUse hook, loaded from
+// `~/.gemini/config/hooks.json`, with the rules beside it. A tool other than
+// `run_command` gets `allow`, which defers to Antigravity's own rules. An
+// error blocks the tool call, so its guards fail closed.
+func antigravity() error {
+	var event struct {
+		ToolCall struct {
+			Name string `json:"name"`
+			Args struct {
+				CommandLine *string `json:"CommandLine"`
+				Cwd         string  `json:"Cwd"`
+			} `json:"args"`
+		} `json:"toolCall"`
+		Cwd string `json:"cwd"`
+	}
+	if err := readEvent(&event); err != nil {
+		return err
+	}
+	verdict := antigravityVerdict{Decision: "allow"}
+	if event.ToolCall.Name == "run_command" && event.ToolCall.Args.CommandLine != nil {
+		rules, err := besideRules()
+		if err != nil {
+			return err
+		}
+		cwd := event.ToolCall.Args.Cwd
+		if cwd == "" {
+			cwd = workingDirectory(event.Cwd)
+		}
+		decision := rules.AntigravityDecision(*event.ToolCall.Args.CommandLine, cwd)
+		verdict = antigravityVerdict{decision.Decision, decision.Reason}
+	}
+	return write(verdict)
 }
 
 // opencode serves the OpenCode plugin: `review` takes an Evaluation and

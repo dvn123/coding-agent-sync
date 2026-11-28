@@ -1,6 +1,78 @@
 {
   "entries": [
     {
+      "target": "antigravity-cli",
+      "pointer": "/agentMode",
+      "hash": "sha256:<hash>"
+    },
+    {
+      "target": "antigravity-cli",
+      "pointer": "/permissions/allow",
+      "items": [
+        "sha256:<hash>",
+        "sha256:<hash>",
+        "sha256:<hash>",
+        "sha256:<hash>"
+      ]
+    },
+    {
+      "target": "antigravity-cli",
+      "pointer": "/permissions/ask",
+      "items": [
+        "sha256:<hash>",
+        "sha256:<hash>",
+        "sha256:<hash>"
+      ]
+    },
+    {
+      "target": "antigravity-cli",
+      "pointer": "/permissions/deny",
+      "items": [
+        "sha256:<hash>"
+      ]
+    },
+    {
+      "target": "antigravity-hooks",
+      "pointer": "/coding-agents/PreToolUse",
+      "items": [
+        "sha256:<hash>"
+      ]
+    },
+    {
+      "target": "antigravity-mcp",
+      "pointer": "/mcpServers/fixture-local/args",
+      "items": [
+        "sha256:<hash>"
+      ]
+    },
+    {
+      "target": "antigravity-mcp",
+      "pointer": "/mcpServers/fixture-local/command",
+      "hash": "sha256:<hash>"
+    },
+    {
+      "target": "antigravity-mcp",
+      "pointer": "/mcpServers/fixture-local/disabledTools",
+      "items": [
+        "sha256:<hash>"
+      ]
+    },
+    {
+      "target": "antigravity-mcp",
+      "pointer": "/mcpServers/fixture-local/env",
+      "hash": "sha256:<hash>"
+    },
+    {
+      "target": "antigravity-mcp",
+      "pointer": "/mcpServers/fixture-optional/disabled",
+      "hash": "sha256:<hash>"
+    },
+    {
+      "target": "antigravity-mcp",
+      "pointer": "/mcpServers/fixture-optional/url",
+      "hash": "sha256:<hash>"
+    },
+    {
       "target": "claude",
       "pointer": "/fixture/claude",
       "patched": "sha256:<hash>"

@@ -43,13 +43,13 @@ from .permissions import (
 )
 from .support import (
     collision_error,
+    command_tree,
     declared_trees,
     frontmatter,
     markdown,
     mcp_servers,
     mcp_tool_decisions,
-    native_patch,
-    raw_files,
+    native_inputs,
     shared_skill,
     skill_collisions,
     skill_tree,
@@ -227,7 +227,7 @@ def _unwrap_hook(
         "failClosed": True,
     }
     hooks = root / "hooks.json"
-    binary = OwnedFile(script, unwrap_binary(), root, structured=False, executable=True)
+    binary = unwrap_binary(script, root)
     return [binary, rules], [
         NativeValue("cursor-hooks", hooks, ("version",), 1),
         NativeValue("cursor-hooks", hooks, ("hooks", "beforeShellExecution"), [hook]),
@@ -342,13 +342,7 @@ def compile_cursor(ctx: SyncContext, sources: SourceBundle) -> Plan:
             resolved.raw,
         )
         diagnostics.extend(issues)
-        trees.append(
-            OwnedTree(
-                skills_root / command.stem,
-                ((Path("SKILL.md"), markdown(meta, command.body)),),
-                skills_root,
-            )
-        )
+        trees.append(command_tree(command, skills_root, meta))
     agents, issues = resolve("cursor", sources.agents, CursorAgentNative, raw=False)
     diagnostics.extend(issues)
     for resolved in agents:
@@ -426,36 +420,23 @@ def compile_cursor(ctx: SyncContext, sources: SourceBundle) -> Plan:
             for key, value in fields.items()
         ),
     )
-    patches = []
-    for target, path, name in (
-        ("cursor-cli", root / "cli-config.json", "cursor-cli-config"),
-        ("cursor-desktop", root / "permissions.json", "cursor-permissions"),
-        ("cursor", root / "settings.json", "cursor-settings"),
-        ("cursor-mcp", root / "mcp.json", "cursor-mcp"),
-        ("cursor-hooks", root / "hooks.json", "cursor-hooks"),
-    ):
-        patch, issues = native_patch(
-            config_root=ctx.config_root, target=target, path=path, patch_name=name
-        )
-        patches.append(patch)
-        diagnostics.extend(issues)
-    _validate_patches(patches)
-    raw, raw_tree, issues = raw_files(
+    native = native_inputs(
         config_root=ctx.config_root,
         target="cursor",
         root=root,
-        excluded=(
-            Path("cli-config.json"),
-            Path("permissions.json"),
-            Path("settings.json"),
-            Path("mcp.json"),
-            Path("hooks.json"),
+        surfaces=(
+            ("cursor-cli", root / "cli-config.json", "cursor-cli-config"),
+            ("cursor-desktop", root / "permissions.json", "cursor-permissions"),
+            ("cursor", root / "settings.json", "cursor-settings"),
+            ("cursor-mcp", root / "mcp.json", "cursor-mcp"),
+            ("cursor-hooks", root / "hooks.json", "cursor-hooks"),
         ),
     )
+    _validate_patches(native.patches)
     return Plan(
-        tuple((*files, *raw)),
-        tuple((*trees, raw_tree)),
+        tuple((*files, *native.raw)),
+        tuple((*trees, native.raw_tree)),
         native_values,
-        tuple(patches),
-        tuple((*diagnostics, *issues)),
+        tuple(native.patches),
+        tuple((*diagnostics, *native.diagnostics)),
     )

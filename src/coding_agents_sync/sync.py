@@ -18,6 +18,7 @@ from .output.writer import (
 )
 from .sources import load_sources, with_home_paths
 from .targets import (
+    compile_antigravity,
     compile_claude,
     compile_codex,
     compile_cursor,
@@ -64,6 +65,7 @@ def run_sync(*, config_root: Path, home: Path, check: bool = False) -> tuple[Pat
         compile_opencode(ctx, sources),
         compile_codex(ctx, sources),
         compile_pi(ctx, sources),
+        compile_antigravity(ctx, sources),
         compile_shared_skills(ctx, sources),
     )
     for diagnostic in plan.diagnostics:

@@ -1,0 +1,16 @@
+{
+  "coding-agents": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "<tmp>/home/.gemini/config/hooks/shell-unwrap antigravity",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

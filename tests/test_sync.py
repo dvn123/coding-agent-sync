@@ -40,7 +40,7 @@ from coding_agents_sync.sources import (
 from coding_agents_sync.targets.opencode import UNWRAP_PLUGIN
 from coding_agents_sync.targets.permissions import (
     UNWRAP_NAME,
-    unwrap_binary,
+    unwrap_binary_path,
     unwrap_command,
 )
 from coding_agents_sync.targets.pi import UNWRAP_EXTENSION
@@ -76,7 +76,7 @@ def existing(home: Path, paths: Iterable[str]) -> list[str]:
     return [path for path in paths if (home / path).exists()]
 
 
-TARGET_NAMES = ("claude", "cursor", "codex", "opencode", "pi")
+TARGET_NAMES = ("claude", "cursor", "codex", "opencode", "pi", "antigravity")
 
 
 def owed_omits(source: Any, blocks: dict[str, dict[str, Any]]) -> None:
@@ -991,6 +991,10 @@ class ModelPolicyTests(SyncCase):
             pi["permission"], {"bash": "deny", "edit": "deny", "write": "deny"}
         )
         self.assertIn("mcp__*", pi["tools"])
+        self.assertEqual(
+            frontmatter(home / ".gemini/config/agents/reviewer.md")["tools"],
+            ["read_file", "search_web"],
+        )
 
     def test_model_policy_lowers_named_agents_without_touching_codex(self) -> None:
         """Native tool policy beside a model policy stays as written."""
@@ -1066,6 +1070,40 @@ class ModelPolicyTests(SyncCase):
             ("anthropic/claude-sonnet-5", "xhigh"),
         )
         self.assertFalse({"model", "thinking"} & set(pi_open))
+
+    def test_antigravity_lowers_commands_and_mcp(self) -> None:
+        """A command becomes a slash-only skill, and the empty `mcp_config.json`
+        Antigravity creates takes servers."""
+        config_root, home = self.new_roots()
+        write_files(
+            config_root,
+            {
+                **source_file("commands/ship.md", "command"),
+                "mcp/local.yaml": "only: [antigravity]\ncommand: local-mcp\n"
+                "tools:\n  erase: deny\n",
+            },
+        )
+        write(home / ".gemini/config/mcp_config.json", "")
+
+        run_sync(config_root=config_root, home=home)
+
+        root = home / ".gemini/config"
+        self.assertEqual(
+            frontmatter(root / "skills/ship/SKILL.md"),
+            {
+                "name": "ship",
+                "description": "Test source",
+                "disable-model-invocation": True,
+            },
+        )
+        self.assertEqual(
+            load_json(root / "mcp_config.json"),
+            {
+                "mcpServers": {
+                    "local": {"command": "local-mcp", "disabledTools": ["erase"]}
+                }
+            },
+        )
 
     def test_cursor_agent_lowers_to_desktop_line_frontmatter(self) -> None:
         config_root, home = self.new_roots()
@@ -1611,7 +1649,7 @@ class PermissionProjectionTests(SyncCase):
             (extension / "index.js").read_bytes(), UNWRAP_EXTENSION.read_bytes()
         )
         binary = extension / UNWRAP_NAME
-        self.assertEqual(binary.read_bytes(), unwrap_binary())
+        self.assertEqual(binary.read_bytes(), unwrap_binary_path().read_bytes())
         self.assertTrue(os.access(binary, os.X_OK))
         guards = load_json(extension / "shell-unwrap.json")["permissions"]
         self.assertEqual(guards, {"deny": ["Bash(shred *)"]})
@@ -2009,7 +2047,7 @@ class PermissionProjectionTests(SyncCase):
         )
         # The plugin asks the binary one directory above it.
         binary = home / ".config/opencode" / UNWRAP_NAME
-        self.assertEqual(binary.read_bytes(), unwrap_binary())
+        self.assertEqual(binary.read_bytes(), unwrap_binary_path().read_bytes())
         self.assertTrue(os.access(binary, os.X_OK))
         # No `*`: OpenCode's own ask default precedes its built-in allows.
         self.assertEqual(
@@ -2407,7 +2445,7 @@ class PermissionProjectionTests(SyncCase):
         script = home / ".codex/hooks" / UNWRAP_NAME
         self.assertIn(f"{script} codex", hook["hooks"][0]["command"])
         self.assertIn('"permissionDecision": "deny"', hook["hooks"][0]["command"])
-        self.assertEqual(script.read_bytes(), unwrap_binary())
+        self.assertEqual(script.read_bytes(), unwrap_binary_path().read_bytes())
         self.assertTrue(os.access(script, os.X_OK))
 
     def test_unwrap_command_runs_the_binary_and_passes_in_bypass(
@@ -2683,7 +2721,7 @@ class PermissionProjectionTests(SyncCase):
         run_sync(config_root=config_root, home=home)
 
         script = home / ".claude/hooks" / UNWRAP_NAME
-        self.assertEqual(script.read_bytes(), unwrap_binary())
+        self.assertEqual(script.read_bytes(), unwrap_binary_path().read_bytes())
         self.assertTrue(os.access(script, os.X_OK))
         hooks = claude_settings(home)["hooks"]["PreToolUse"]
         self.assertEqual(hooks[0], foreign)
@@ -2808,7 +2846,7 @@ class PermissionProjectionTests(SyncCase):
         run_sync(config_root=config_root, home=home)
 
         script = home / ".cursor/hooks" / UNWRAP_NAME
-        self.assertEqual(script.read_bytes(), unwrap_binary())
+        self.assertEqual(script.read_bytes(), unwrap_binary_path().read_bytes())
         self.assertTrue(os.access(script, os.X_OK))
         hooks = load_json(home / ".cursor/hooks.json")
         hook, extended = hooks["hooks"]["beforeShellExecution"]

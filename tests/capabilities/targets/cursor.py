@@ -1,5 +1,4 @@
 import os
-import pwd
 import shutil
 import subprocess
 from functools import cache
@@ -8,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from capabilities.harness import (
+    ACCOUNT_HOME,
     CURSOR_RUNTIME_CACHE,
     Paths,
     require_command,
@@ -48,7 +48,7 @@ def help_output(*arguments: str) -> str:
         check=False,
         text=True,
         timeout=15,
-        env=os.environ | {"HOME": pwd.getpwuid(os.getuid()).pw_dir},
+        env=os.environ | {"HOME": str(ACCOUNT_HOME)},
     )
     assert result.returncode == 0, result.stderr
     return result.stdout
@@ -63,7 +63,7 @@ def version(executable: str) -> str:
             check=False,
             timeout=15,
             # The installed wrapper resolves its install from the real home.
-            env=os.environ | {"HOME": pwd.getpwuid(os.getuid()).pw_dir},
+            env=os.environ | {"HOME": str(ACCOUNT_HOME)},
         )
     except OSError, subprocess.TimeoutExpired:
         return ""

@@ -41,8 +41,7 @@ from .support import (
     frontmatter,
     mcp_servers,
     mcp_tool_decisions,
-    native_patch,
-    raw_files,
+    native_inputs,
     shared_skill,
     skill_collisions,
 )
@@ -391,7 +390,7 @@ def _unwrap_hook(
         ],
     }
     return [
-        OwnedFile(script, unwrap_binary(), root, structured=False, executable=True),
+        unwrap_binary(script, root),
         rules,
     ], [NativeValue("codex", root / "config.toml", ("hooks", "PreToolUse"), [hook])]
 
@@ -672,23 +671,17 @@ def compile_codex(ctx: SyncContext, sources: SourceBundle) -> Plan:
         *_mcp_tool_values(servers, root / "config.toml"),
         *hook_values,
     ]
-    patch, issues = native_patch(
-        config_root=ctx.config_root,
-        target="codex",
-        path=root / "config.toml",
-        patch_name="codex",
-    )
-    diagnostics.extend(issues)
-    raw, raw_tree, raw_issues = raw_files(
+    native = native_inputs(
         config_root=ctx.config_root,
         target="codex",
         root=root,
-        excluded=(Path("config.toml"), Path("rules/coding-agents.rules")),
+        surfaces=(("codex", root / "config.toml", "codex"),),
+        also_excluded=(Path("rules/coding-agents.rules"),),
     )
     return Plan(
-        tuple((*files, *raw)),
-        tuple((*trees, raw_tree)),
+        tuple((*files, *native.raw)),
+        tuple((*trees, native.raw_tree)),
         tuple(native_values),
-        (patch,),
-        tuple((*diagnostics, *raw_issues)),
+        tuple(native.patches),
+        tuple((*diagnostics, *native.diagnostics)),
     )

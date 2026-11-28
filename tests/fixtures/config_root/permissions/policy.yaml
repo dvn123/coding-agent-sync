@@ -17,6 +17,10 @@ secret_paths:
 secret_names:
   - FIXTURE_TOKEN
 targets:
+  antigravity:
+    omit:
+      - secret_paths
+      - tools
   codex:
     omit:
       - tools

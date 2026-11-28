@@ -26,3 +26,7 @@ class SyncContext:
     @property
     def pi(self) -> Path:
         return self.home / ".pi" / "agent"
+
+    @property
+    def antigravity(self) -> Path:
+        return self.home / ".gemini" / "config"

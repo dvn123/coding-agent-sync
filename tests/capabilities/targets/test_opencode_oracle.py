@@ -35,7 +35,7 @@ from coding_agents_sync.targets import opencode
 from coding_agents_sync.targets.permissions import (
     UNWRAP_NAME,
     fold_edit_write,
-    unwrap_binary,
+    unwrap_binary_path,
     unwrap_reasons_file,
 )
 
@@ -118,7 +118,7 @@ def runtime(
     shutil.copy(opencode.UNWRAP_PLUGIN, plugins / opencode.UNWRAP_PLUGIN_NAME)
     # The plugin asks the binary, and reads the policy, one directory above it.
     binary = plugins.parent / UNWRAP_NAME
-    binary.write_bytes(unwrap_binary())
+    binary.write_bytes(unwrap_binary_path().read_bytes())
     binary.chmod(0o700)
     for extras in unwrap_reasons_file(
         plugins.parent, sources.permissions, opencode.shell_entries
