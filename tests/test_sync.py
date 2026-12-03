@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -9,11 +10,11 @@ import tempfile
 import tomllib
 import unittest
 from collections.abc import Iterable
+from functools import cache
 from pathlib import Path
 from typing import Any
 
 import yaml
-from capabilities.audit import OpenCodeRules
 from pydantic import ValidationError
 
 from coding_agents_sync import run_sync
@@ -278,8 +279,58 @@ def opencode_rules(config: dict[str, Any], action: str) -> dict[str, str]:
     return rules
 
 
+def _opencode_match(pattern: str, command: str) -> bool:
+    """OpenCode's `Wildcard.match`: a trailing ` *` also matches the bare command."""
+    escaped = re.sub(r"[.+^${}()|\[\]\\]", lambda m: "\\" + m.group(0), pattern)
+    escaped = escaped.replace("*", ".*").replace("?", ".")
+    if escaped.endswith(" .*"):
+        escaped = escaped[:-3] + "( .*)?"
+    return re.fullmatch(escaped, command, re.S) is not None
+
+
+def _opencode_deciding(patterns: dict[str, str], command: str) -> tuple[str, str]:
+    """The last matching rule and its effect; OpenCode's own default asks."""
+    return next(
+        (
+            (pattern, effect)
+            for pattern, effect in reversed(patterns.items())
+            if _opencode_match(pattern, command)
+        ),
+        ("*", "ask"),
+    )
+
+
+@cache
+def _unwrap_spellings(command: str) -> tuple[str, ...]:
+    result = subprocess.run(
+        [str(unwrap_binary_path()), "spellings"],
+        input=json.dumps([command]),
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return tuple(json.loads(result.stdout)[0])
+
+
 def resolve_opencode_bash(patterns: dict[str, str], command: str) -> str:
-    return OpenCodeRules(list(patterns.items())).decision(command)
+    """OpenCode's decision with the shell-unwrap plugin loaded.
+
+    The plugin denies a command when the rules deny a spelling it peels from
+    it, and asks for an allowed one when a rule narrower than the catch-all
+    asks for such a spelling.
+    """
+    effect = _opencode_deciding(patterns, command)[1]
+    peeled = [
+        _opencode_deciding(patterns, spelling)
+        for spelling in _unwrap_spellings(command)
+    ]
+    if effect != "deny" and any(decision == "deny" for _, decision in peeled):
+        return "deny"
+    if effect == "allow" and any(
+        pattern != "*" and decision == "ask" for pattern, decision in peeled
+    ):
+        return "ask"
+    return effect
 
 
 def opencode_decisions(

@@ -2,9 +2,9 @@
 
 A source that uses one must acknowledge the loss by listing the field in
 `targets.<target>.omit`, and an omit no limitation asks for is an error. Each
-limitation's `probe` names the negative live capability case that shows the
-target still lacks the feature: when that case observes support, the live run
-fails and names the limitation for removal.
+limitation's `probe` names the negative live probe, in the separate
+coding-agent-capabilities project, that shows the target still lacks the
+feature: when that probe fails, its report names the limitation for removal.
 """
 
 from collections.abc import Callable

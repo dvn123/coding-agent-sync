@@ -13,10 +13,13 @@
   `output/native.py`. Keep `sync.py` orchestration-only.
 - A translator lowers what `ir.resolve` hands it and never re-checks `only`,
   native fields, or omits itself. A new omission is a `Limitation`, and its
-  `probe` must name a negative capability case: a refusal the target reports
-  for the field, or a pin of the installed build's vocabulary (its schema or
-  its parser) that a new channel would change. Probe before declaring a
+  `probe` must name a test marked `limitation_probe` in the separate
+  `coding-agent-capabilities` project: a refusal the target reports for the
+  field, or a pin of the installed build's vocabulary (its schema or its
+  parser) that a new channel would change. Probe before declaring a
   limitation; it may turn out lowerable.
+- Live probes of installed agents, the permission audit, and the Cursor
+  Desktop probe live in `coding-agent-capabilities`, not here.
 - After an intended output change, run
   `uv run pytest tests/test_golden.py --inline-snapshot=fix` and review the
   diff under `tests/golden/`.

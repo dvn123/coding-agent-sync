@@ -19,8 +19,8 @@ Antigravity native fields; raw files come from
 `target-config/antigravity/raw/`, except `mcp_config.json`, `hooks.json`, and
 `config.json`.
 
-`tests/capabilities/targets/test_antigravity_loading.py` and
-`test_antigravity_permissions.py` check the output with the signed-in `agy`.
+`capabilities/targets/test_antigravity_loading.py` and
+`test_antigravity_permissions.py` in the `coding-agent-capabilities` project check the output with the signed-in `agy`.
 They copy the compiled tree into a throwaway repository's `.agents/`, which
 has the same layout, pass the compiled CLI settings through `--settings`,
 which `agy` never saves, and ask the agent what it loaded and what it may

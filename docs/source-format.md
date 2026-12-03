@@ -419,8 +419,9 @@ be consumed by that target compiler. Stale, misspelled, unsupported, or
 unnecessary omissions are errors. This forces the source to acknowledge that a
 non-default portable value is intentionally absent from one target. The fields
 each target owes an omit for, and why, are the `LIMITATIONS` table in
-`src/coding_agents_sync/limits.py`; a limitation with a probe fails the live
-capability run once the target starts supporting the field.
+`src/coding_agents_sync/limits.py`; each limitation's probe, in the
+`coding-agent-capabilities` project, fails once the target starts supporting
+the field.
 
 ## Strict target-native fields
 
