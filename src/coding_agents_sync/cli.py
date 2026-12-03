@@ -67,6 +67,10 @@ def sync(
         bool,
         typer.Option("--check", help="Report managed drift without writing."),
     ] = False,
+    diff: Annotated[
+        bool,
+        typer.Option("--diff", help="Print what a sync would change, without writing."),
+    ] = False,
 ) -> None:
     resolved_config_root = config_root or default_config_root()
     try:
@@ -74,6 +78,7 @@ def sync(
             config_root=resolved_config_root,
             home=home or Path.home(),
             check=check_mode,
+            diff=diff,
         )
     except (
         ManagedEntryConflict,

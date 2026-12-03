@@ -2,6 +2,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from .audit import audit_sources
 from .models import SyncContext
 from .output.native import (
     NativePlan,
@@ -16,6 +17,7 @@ from .output.writer import (
     publish_plan_manifests,
     write_plan,
 )
+from .preview import plan_diff
 from .sources import load_sources, with_home_paths
 from .targets import (
     compile_antigravity,
@@ -52,7 +54,9 @@ def apply_transaction(transaction: Transaction) -> None:
     publish_native_manifest(transaction.native_plan)
 
 
-def run_sync(*, config_root: Path, home: Path, check: bool = False) -> tuple[Path, ...]:
+def run_sync(
+    *, config_root: Path, home: Path, check: bool = False, diff: bool = False
+) -> tuple[Path, ...]:
     ctx = SyncContext(config_root=config_root, home=home)
     sources = load_sources(ctx.config_root)
     if sources.permissions is not None:
@@ -67,13 +71,16 @@ def run_sync(*, config_root: Path, home: Path, check: bool = False) -> tuple[Pat
         compile_pi(ctx, sources),
         compile_antigravity(ctx, sources),
         compile_shared_skills(ctx, sources),
+        Plan((), (), (), (), tuple(audit_sources(sources))),
     )
     for diagnostic in plan.diagnostics:
         if diagnostic.level == "warning":
             source = f": {diagnostic.source}" if diagnostic.source else ""
             print(f"Warning: {diagnostic.message}{source}", file=sys.stderr)
     transaction = reconcile(config_root=config_root, plan=plan)
-    if check:
+    if diff:
+        sys.stdout.writelines(plan_diff(plan, transaction.native_plan))
+    if check or diff:
         return transaction.drift
     apply_transaction(transaction)
     return ()

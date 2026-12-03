@@ -24,15 +24,14 @@ coding-agents-sync
 coding-agents-sync --check
 ```
 
-`--check` reports drift and exits nonzero without writing.
-`coding-agents-check` runs this repository's development validation suite. The
-permission audit and the Cursor Desktop probe are development tools in
-`tests/capabilities/`:
-
-```sh
-uv run --locked python tests/capabilities/audit.py --help
-uv run --locked python tests/capabilities/cursor_desktop_probe.py --help
-```
+`--check` reports drift and exits nonzero without writing. `--diff` also prints
+each pending change as a unified diff, with native config files counted by line.
+Every run refuses a source that holds a bidirectional-control or invisible tag
+character, and warns about other hidden characters and about a skill link to a
+file the skill does not ship.
+`coding-agents-check` runs this repository's development validation suite. Live
+probes of installed agents, the permission audit, and the Cursor Desktop probe
+live in the separate `coding-agent-capabilities` project.
 
 ## Configuration
 
