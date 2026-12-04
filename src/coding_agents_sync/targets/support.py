@@ -1,6 +1,6 @@
 import stat
 from collections.abc import Iterable, Iterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -8,17 +8,31 @@ import yaml
 from pydantic import BaseModel, ValidationError
 
 from ..io import MANAGED_MANIFEST, is_incidental
-from ..ir import applies_to, resolve
+from ..ir import Bare, Resolved, applies_to, resolve
+from ..models import SyncContext
 from ..output.patches import load_patch, merge_patches
-from ..output.plan import Diagnostic, ManifestMode, NativePatch, OwnedFile, OwnedTree
+from ..output.plan import (
+    Diagnostic,
+    ManifestMode,
+    NativePatch,
+    NativeValue,
+    OwnedFile,
+    OwnedTree,
+    Plan,
+)
 from ..sources import (
     CommandPermission,
     Decision,
     McpServerSource,
+    ModelPolicyTarget,
+    PermissionSource,
+    PermissionTool,
     SourceBundle,
     StrictModel,
     ToolName,
+    resolve_model_policy,
 )
+from .permissions import fold_edit_write
 
 
 class McpNative(StrictModel):
@@ -57,13 +71,6 @@ def _mcp_fields(server: McpServerSource, command: str | None) -> dict[str, Any]:
         **({"args": list(server.args)} if server.args else {}),
         **({"env": dict(server.env)} if server.env else {}),
     }
-
-
-def one_of(field: str, value: str | None, allowed: frozenset[str]) -> str | None:
-    """Reject a value outside a target's closed vocabulary for `field`."""
-    if value is not None and value not in allowed:
-        raise ValueError(f"{field} must be one of {sorted(allowed)}, got {value!r}")
-    return value
 
 
 def bundled_files(source_dir: Path) -> tuple[dict[Path, bytes], frozenset[Path]]:
@@ -138,8 +145,8 @@ def with_skill_scripts(
     )
 
 
-# Codex, Cursor, OpenCode, and Pi all read `~/.agents/skills`; Claude does not.
-SHARED_SKILL_READERS = ("codex", "cursor", "opencode", "pi")
+# Codex, OpenCode, and Pi all read `~/.agents/skills`; Claude does not.
+SHARED_SKILL_READERS = ("codex", "opencode", "pi")
 
 
 def shared_skills_root(home: Path) -> Path:
@@ -150,30 +157,6 @@ def shared_skill(skill: Any) -> bool:
     """A skill every shared reader receives lands once, in the shared root;
     one that `only` narrows keeps each reader's own skills directory."""
     return all(applies_to(skill, target) for target in SHARED_SKILL_READERS)
-
-
-def skill_collisions(sources: SourceBundle, target: ToolName) -> set[str]:
-    """Commands this target lowers to skills that a skill already names.
-
-    The command and the skill would share one skill directory and one `/name`.
-    """
-    skill_names = {
-        skill.source_dir.name for skill in sources.skills if applies_to(skill, target)
-    }
-    return {
-        command.stem
-        for command in sources.commands
-        if applies_to(command, target) and command.stem in skill_names
-    }
-
-
-def collision_error(command: Any) -> Diagnostic:
-    return Diagnostic(
-        "error",
-        f"command {command.stem} collides with the skill of that name; both "
-        f"would answer /{command.stem}",
-        command.path,
-    )
 
 
 def declared_trees(
@@ -325,45 +308,206 @@ def raw_files(
     return tuple(files), declaration, tuple(diagnostics)
 
 
-@dataclass(frozen=True, slots=True)
-class NativeInputs:
-    patches: list[NativePatch]
-    raw: tuple[OwnedFile, ...]
-    raw_tree: OwnedTree
-    diagnostics: tuple[Diagnostic, ...]
+type Servers = list[tuple[McpServerSource, dict[str, Any]]]
 
 
-def native_inputs(
-    *,
-    config_root: Path,
-    target: str,
-    root: Path,
-    surfaces: Iterable[tuple[str, Path, str]],
-    also_excluded: Iterable[Path] = (),
-) -> NativeInputs:
-    """The patch for each `(native target, path, patch name)` surface, and the
-    raw files below `root`, which may not shadow a patched file there or one
-    of `also_excluded`."""
-    patches: list[NativePatch] = []
-    diagnostics: list[Diagnostic] = []
-    surfaces = tuple(surfaces)
-    for native_target, path, name in surfaces:
-        patch, issues = native_patch(
-            config_root=config_root, target=native_target, path=path, patch_name=name
-        )
-        patches.append(patch)
-        diagnostics.extend(issues)
-    raw, raw_tree, issues = raw_files(
-        config_root=config_root,
-        target=target,
-        root=root,
-        excluded=(
-            *(
-                path.relative_to(root)
-                for _, path, _ in surfaces
-                if path.is_relative_to(root)
-            ),
-            *also_excluded,
-        ),
+def instructions(*sources: Any) -> bytes:
+    """The bodies of a global and the rules that follow it, as one file."""
+    return ("\n\n".join(source.body.rstrip() for source in sources) + "\n").encode()
+
+
+def skill_fields(skill: Any, *keys: str) -> dict[str, Any]:
+    """A skill's name and description, then each of `keys` it sets."""
+    fields = {
+        "license": skill.license,
+        "paths": skill.paths,
+        "metadata": skill.metadata,
+        "disable-model-invocation": skill.disable_model_invocation,
+    }
+    return {
+        "name": skill.name,
+        "description": skill.description,
+        **{key: fields[key] for key in keys if fields[key]},
+    }
+
+
+def portable_skill(
+    target: ToolName, native: type[BaseModel], skill: Any, root: Path, *keys: str
+) -> tuple[tuple[OwnedTree, ...], list[Diagnostic]]:
+    """The skill's tree below `root`, if its native block for `target`
+    validates, with each of `keys` it sets in its frontmatter."""
+    resolved, diagnostics = resolve(target, [skill], native)
+    if not resolved:
+        return (), diagnostics
+    meta, issues = frontmatter(
+        skill.path,
+        skill_fields(skill, "license", *keys, "metadata", "disable-model-invocation"),
+        resolved[0].native,
+        resolved[0].raw,
     )
-    return NativeInputs(patches, raw, raw_tree, (*diagnostics, *issues))
+    return (skill_tree(skill, root, meta),), [*diagnostics, *issues]
+
+
+@dataclass
+class Emitter:
+    """One target's plan while its translator builds it.
+
+    A path is relative to `root` unless absolute. `dirs` are the directories
+    below `root` that a manifest owns, and `surfaces` the native files the
+    target writes pointers into, each `native target: (path, patch name)`.
+    """
+
+    ctx: SyncContext
+    target: ToolName
+    label: str
+    root: Path
+    dirs: Mapping[str, ManifestMode]
+    surfaces: Mapping[str, tuple[str | Path, str]]
+    files: list[OwnedFile] = field(default_factory=list)
+    trees: list[OwnedTree] = field(default_factory=list)
+    values: list[NativeValue] = field(default_factory=list)
+    diagnostics: list[Diagnostic] = field(default_factory=list)
+    patches: dict[str, NativePatch] = field(init=False)
+    _patch_diagnostics: list[Diagnostic] = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.trees += declared_trees(self.root, self.dirs.items())
+        self.patches, self._patch_diagnostics = {}, []
+        for target, (path, name) in self.surfaces.items():
+            self.patches[target], issues = native_patch(
+                config_root=self.ctx.config_root,
+                target=target,
+                path=self.root / path,
+                patch_name=name,
+            )
+            self._patch_diagnostics += issues
+
+    def error(self, message: str, source: Path | None = None) -> None:
+        self.diagnostics.append(Diagnostic("error", message, source))
+
+    def warn(self, message: str, source: Path | None = None) -> None:
+        self.diagnostics.append(Diagnostic("warning", message, source))
+
+    def resolve[S, N: BaseModel](
+        self, sources: Iterable[S], native: type[N] = Bare, *, raw: bool = True
+    ) -> list[Resolved[S, N]]:
+        resolved, issues = resolve(self.target, sources, native, raw=raw)
+        self.diagnostics += issues
+        return resolved
+
+    def meta(
+        self,
+        source: Path,
+        canonical: Mapping[str, Any],
+        native: BaseModel,
+        raw: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        meta, issues = frontmatter(source, canonical, native, raw)
+        self.diagnostics += issues
+        return meta
+
+    def file(self, path: str | Path, content: bytes, **flags: bool) -> None:
+        """A generated file, owned by the manifest of its declared directory,
+        or of the root."""
+        top = Path(path).parts[0]
+        manifest = self.root / top if top in self.dirs else self.root
+        self.files.append(OwnedFile(self.root / path, content, manifest, **flags))
+
+    def set(self, target: str, pointer: tuple[str, ...], value: Any) -> None:
+        path = self.root / self.surfaces[target][0]
+        self.values.append(NativeValue(target, path, pointer, value))
+
+    def set_each(
+        self, target: str, prefix: tuple[str, ...], fields: Mapping[str, Any]
+    ) -> None:
+        for key, value in fields.items():
+            self.set(target, (*prefix, key), value)
+
+    def commands_as_skills[N: BaseModel](
+        self, sources: SourceBundle, native: type[N] = Bare
+    ) -> Iterator[Resolved[Any, N]]:
+        """Each command this target serves as a skill. One that a skill already
+        names is an error: both would share a directory and answer `/name`."""
+        skills = {
+            skill.name for skill in sources.skills if applies_to(skill, self.target)
+        }
+        for item in self.resolve(sources.commands, native):
+            name = item.source.stem
+            if name in skills:
+                self.error(
+                    f"command {name} collides with the skill of that name; both "
+                    f"would answer /{name}",
+                    item.source.path,
+                )
+            else:
+                yield item
+
+    def model_policy(
+        self,
+        sources: SourceBundle,
+        item: Resolved[Any, Any],
+        owned: Iterable[str],
+        effort: str | None = "effort",
+        also: Iterable[str] = (),
+    ) -> ModelPolicyTarget | None:
+        """The agent's model-policy entry for this target. The policy owns the
+        `owned` native fields, and the portable effort where `effort` names
+        it, so an agent that also sets one is an error."""
+        policy = resolve_model_policy(sources, item.source, self.target)
+        if policy is None:
+            return None
+        conflicts = {
+            *(set(owned) & (item.block.native.keys() | item.raw.keys())),
+            *also,
+        }
+        if effort and item.source.effort:
+            conflicts.add(effort)
+        if conflicts:
+            self.error(
+                f"model policy owns {self.label} fields: "
+                + ", ".join(sorted(conflicts)),
+                item.source.path,
+            )
+        return policy
+
+    def folded_tools(
+        self, permissions: PermissionSource | None
+    ) -> dict[PermissionTool, Decision]:
+        """The permission source's tool decisions, `edit` and `write` on one."""
+        if permissions is None:
+            return {}
+        self.resolve([permissions])
+        tools, note = fold_edit_write(permissions.tools, self.label)
+        if note:
+            self.warn(note, permissions.paths[0])
+        return tools
+
+    def mcp_servers(self, sources: SourceBundle) -> Servers:
+        servers, issues = mcp_servers(sources, self.target)
+        self.diagnostics += issues
+        return servers
+
+    def plan(self, also_excluded: Iterable[Path] = ()) -> Plan:
+        """The finished plan, with the target's raw files, which may not shadow
+        a native file below the root or one of `also_excluded`."""
+        native = (self.root / path for path, _ in self.surfaces.values())
+        raw, raw_tree, issues = raw_files(
+            config_root=self.ctx.config_root,
+            target=self.target,
+            root=self.root,
+            excluded=(
+                *(
+                    path.relative_to(self.root)
+                    for path in native
+                    if path.is_relative_to(self.root)
+                ),
+                *also_excluded,
+            ),
+        )
+        return Plan(
+            (*self.files, *raw),
+            (*self.trees, raw_tree),
+            tuple(self.values),
+            tuple(self.patches.values()),
+            (*self.diagnostics, *self._patch_diagnostics, *issues),
+        )

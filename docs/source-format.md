@@ -82,9 +82,8 @@ empty file is an empty source.
 `model-policy.yaml` is a strict compiler input. It names a `default` profile and defines
 named target profiles; a profile without a `model` makes the agent inherit
 the invoking session's model. Each profile may set only `model` and `effort` for
-`claude`, `opencode`, `pi`, and optionally `codex`, and only `model` for `cursor`,
-whose model slugs carry the effort (`claude-sonnet-5-5-medium`). Antigravity
-agents always inherit the session's model. Codex effort
+`claude`, `opencode`, `pi`, and optionally `codex`. Antigravity agents always
+inherit the session's model. Codex effort
 values are model-defined strings; the other profiles use the portable effort
 vocabulary.
 An absent `codex` entry preserves existing native agent model settings. An
@@ -95,14 +94,14 @@ no model or effort pin, except Claude emits its explicit native `model: inherit`
 marker so it follows the parent conversation rather than Claude's model-order
 fallback.
 
-`only` is an optional list of target names (`claude`, `cursor`, `codex`,
-`opencode`, `pi`, `antigravity`). Absent or empty means every target that supports the kind receives
+`only` is an optional list of target names (`claude`, `codex`, `opencode`,
+`pi`, `antigravity`). Absent or empty means every target that supports the kind receives
 the artifact. A non-empty list restricts emission to those targets: compilers
 skip emit and omit checks for every other target, and any `targets.<name>`
 block outside the list is an error. Prefer `only` when guidance is
 intentionally host-specific; keep `omit` for unavoidable field loss on a
 target that still receives the artifact. Host files (`CLAUDE.md`,
-`AGENTS.md`, Cursor's global MDC) are manifested like every other generated
+`AGENTS.md`) are manifested like every other generated
 file, so a global excluded by `only` is pruned, and a hand-written host file
 is refused rather than overwritten.
 
@@ -115,18 +114,17 @@ the exception: `enabled: false` still registers it, switched off, as
 
 The compiler projects a canonical field only where its semantics match, and
 a field that changes behavior needs an omission where a target cannot carry
-it: agent `background` on Codex and OpenCode, agent `effort` on Cursor and
-Antigravity. Fields
+it: agent `background` on Codex and OpenCode, agent `effort` on Antigravity.
+Fields
 that only describe or narrow an artifact are dropped silently where a target
 has no counterpart: skill `license` and `paths` (Codex, OpenCode, and Pi offer
-the skill everywhere), and agent `color` on Codex, Cursor, and Pi. Codex projects every
+the skill everywhere), and agent `color` on Codex and Pi. Codex projects every
 portable effort, including `max`.
-Cursor projects allows to the allowlist its Desktop app and CLI share, and
-a generated hook carries the asks and denies. Codex projects ask and deny rules as
-`prompt` and `forbidden` prefix rules, a generated hook carries every deny, and
-allows stay with its sandbox, so it owes no command omission. Commands and agents that intentionally never
-reach Cursor or Codex can set `only: [claude, opencode]` instead of repeating
-those surface omissions.
+Codex projects ask and deny rules as `prompt` and `forbidden` prefix rules, a
+generated hook carries every deny, and allows stay with its sandbox, so it owes
+no command omission. Commands and agents that intentionally never reach Codex
+can set `only: [claude, opencode]` instead of repeating those surface
+omissions.
 
 ### Skills
 
@@ -135,11 +133,11 @@ those surface omissions.
 targets whose native behavior is equivalent. Do not substitute a similar field
 from another target for one of these values.
 
-Codex, Cursor, OpenCode, and Pi all read `<home>/.agents/skills`, Cursor even
-with its third-party extensibility off, so a skill all four receive is written
-there once. Its `SKILL.md` carries every reader's frontmatter, since each
-ignores keys it does not know, and Codex's `agents/openai.yaml` beside it. A
-skill whose `only` leaves out any of the four is written to each receiving
+Codex, OpenCode, and Pi all read `<home>/.agents/skills`, so a skill all three
+receive is written there once. Its `SKILL.md` carries every reader's
+frontmatter, since each ignores keys it does not know, and Codex's
+`agents/openai.yaml` beside it. A skill whose `only` leaves out any of the
+three is written to each receiving
 target's own skills directory instead, and so is a command, since OpenCode
 serves commands natively. Readers that need a frontmatter key to differ, such
 as a target-native `description`, cannot share a copy: the compiler rejects
@@ -150,8 +148,8 @@ and Antigravity only `<home>/.gemini/config/skills`.
 
 `execution.agent` asks Claude and OpenCode to invoke a named subagent.
 `execution.subtask: true` asks each to run the command as an isolated subtask.
-Codex, Cursor, and Antigravity receive a command as a skill the model cannot
-invoke by itself, and Pi as a prompt template; all four require
+Codex and Antigravity receive a command as a skill the model cannot invoke
+by itself, and Pi as a prompt template; all three require
 `omit: [execution]` for either field. A command and a skill
 of the same name are rejected on every target that serves commands as skills.
 Prefer `only: [claude, opencode]` when delegation matters more than reaching
@@ -170,12 +168,10 @@ native ones, and OpenCode adds a deny rule per entry ahead of its native
 and needs nothing for the rest, as the Pi target reference describes.
 Antigravity leaves each entry's tools out of the agent's `tools` list; one
 tool both searches and fetches, so `webfetch` or `websearch` removes both.
-Cursor carries `edit` as `readonly: true`, which also blocks
-other write operations, and Codex carries `shell` as `features.shell_tool =
-false`; each still applies what it can and needs `omit: [deny]` for the rest,
-because a Cursor agent lists only the tools it may use and a Codex role keeps
-its parent's sandbox, web search, and spawn depth (`codex.agent-tool-gates`
-pins that). Tool allowlists and anything else stay target-native.
+Codex carries `shell` as `features.shell_tool = false`; it still applies
+that and needs `omit: [deny]` for the rest, because a Codex role keeps its
+parent's sandbox, web search, and spawn depth (`codex.agent-tool-gates` pins
+that). Tool allowlists and anything else stay target-native.
 
 Because those settings are target-native, they are checked against each host's
 closed vocabulary rather than passed through: Claude `permissionMode`,
@@ -189,9 +185,6 @@ A portable `color` reaches OpenCode as hex, Claude's color names mapped to
 it. OpenCode silently drops any other value, so the compiler rejects it; a
 native override replaces it. That value is checked after the merge.
 
-Cursor agents have no `effort` field, so it needs `omit: [effort]`.
-`background` lowers natively.
-
 Fields whose accepted set is genuinely open stay unchecked: any `model` ID and
 Codex `model_reasoning_effort`, whose enum ends in a catch-all for
 model-defined values. OpenCode agent frontmatter also hoists every key it does
@@ -202,32 +195,28 @@ provider, so unknown keys there are passthrough by design.
 
 `unmatched` is the decision for a shell command no rule matches: `ask`, the
 default, `allow`, or `sandbox`. `allow` lands only where the guard rules still
-outrank it: OpenCode's and Pi's `*` bash entry, which every rule is written
-after, Claude's bare `Bash` allow, which every deny outranks. Cursor and Codex
-each need an omit for `unmatched: allow`: Cursor's shared allowlist has no deny
-channel to keep the guards binding, and Codex gates an unmatched command by
-sandbox. `sandbox` runs an unmatched command in the target's own sandbox
-without asking, and asks where the target has none: Claude gets no bare `Bash`
-allow but `sandbox.enabled` and `sandbox.autoAllowBashIfSandboxed`, so leaving
-the sandbox needs an allow rule or a prompt; Codex's `on-request` already runs
-an unlisted command in its sandboxed profile, and a native
-`default_permissions: :danger-full-access` is an error under `sandbox`; the
-Cursor CLI gets `sandbox.mode: enabled` beside the shared allowlist, while
-Desktop's sandbox setting lives in the editor's own storage; OpenCode's and
-Pi's `*` entry asks. Under `sandbox` an allow rule means a command may also run outside
-the sandbox unasked. There is no `deny`
+outrank it: Claude's bare `Bash` allow, which every deny outranks. Antigravity,
+OpenCode, and Pi, the whole-policy hosts whose command policy is shell-unwrap's
+alone, read it from that allow in the `shell-unwrap.json` beside the binary. Codex needs an omit for `unmatched: allow`, since it gates an unmatched
+command by sandbox. `sandbox` runs an unmatched command in the target's own
+sandbox without asking, and asks where the target has none: Claude gets no bare
+`Bash` allow but `sandbox.enabled` and `sandbox.autoAllowBashIfSandboxed`, so
+leaving the sandbox needs an allow rule or a prompt; Codex's `on-request`
+already runs an unlisted command in its sandboxed profile, and a native
+`default_permissions: :danger-full-access` is an error under `sandbox`;
+Antigravity, OpenCode, and Pi ask. Under `sandbox` an allow rule means a command
+may also run outside the sandbox unasked. There is no `deny`
 value: a blanket command denial is not a policy any target can run under.
 `wrappers`, by default the programs that run their argument as a command
 (`command`, `env`, `nice`, `nohup`, `stdbuf`, `time`, `timeout`, `xargs`),
-get wrapped copies of every ask and deny rule, never a
-blanket allow, so a wrapped allowed command falls to `unmatched`; a target
-that peels a wrapper itself gets no copies for it, and Cursor's hook peels
-them as Claude's does. Claude's hook also peels every wrapper shell-unwrap's
-grammar knows, profilers included, so Claude gets no copies for those. An allowed whole program (`- rg`) also lands behind
-`command` and `xargs`, which run it as given, where the target cannot see
-through them: Cursor, and Pi for `command`. Claude strips a program
-path itself, and OpenCode's bundled plugin does, as the OpenCode target
-reference describes.
+get copies of every ask and deny rule behind them, never a blanket allow, so a
+wrapped allowed command falls to `unmatched`. Claude's rules, which Codex's hook
+and the whole-policy hosts' `shell-unwrap.json` reuse, get a copy only for a
+declared wrapper `shell-unwrap wrappers` does not list: the guards see through
+the listed ones, profilers and the scripts `hyperfine` runs included, so those
+need no copy. Codex's native prefix rules take every declared wrapper as an
+alternative first token. Claude strips a program path itself, and shell-unwrap
+peels it for the other hosts.
 
 `wrappers` maps each wrapper to the options that keep it the same command
 (`timeout: [-k, --kill-after, -s, --signal]`; `*` for every option
@@ -246,19 +235,15 @@ asks with how to rewrite the command, where otherwise Claude would prompt.
 `prompts` (`deny`, absent by default) turns every other shell prompt into a
 deny carrying its reason, for an agent nobody is watching: Claude's hook
 denies each ask and each command it would leave to Claude, the one Claude's
-own rules would allow included, and OpenCode's plugin denies a command that
+own rules would allow included, and the whole-policy hosts deny a command that
 would still ask. Bypass mode drops these denies as it drops an ask.
 shell-unwrap reads all five from the `shell-unwrap.json` beside each hook; how
 each program reads its arguments is shell-unwrap's own grammar.
 
 `tools` maps `read`, `edit`, `write`, `webfetch`, or `websearch` to `allow`,
-`ask`, or `deny`. Only Cursor gates writing separately from editing, and it
-has no file channel for any tool: its file tools run unasked in the workspace,
-which `read`, `edit`, and `write` set to `allow` match, and any other decision
-or any web tool decision needs `omit: [tools]`
-(`cursor-desktop.tool-defaults`). Pi gates `write` apart from `edit` and
-takes each as written, but has no web tool, so a web decision other than
-`allow` needs `omit: [tools]` there (`pi.web-tools`). On Claude and OpenCode
+`ask`, or `deny`. Pi gates `write` apart from `edit` and takes each as
+written, but has no web tool, so a web decision other than `allow` needs
+`omit: [tools]` there (`pi.web-tools`). On Claude, OpenCode, and Antigravity
 `edit` and `write` fold onto a single gate: Claude's Edit rules cover every
 file-editing tool, and OpenCode's write tool asks for its `edit` permission. A
 split decision narrows to the stricter side there with a warning. `workspace.allow`,
@@ -299,14 +284,14 @@ one home. Spellings that change nothing a rule decides are not written as
 rules: shell-unwrap reads a bundled or joined flag (`-fu`, `--method=POST`,
 `-XPOST`) in each of its readings, peels wrappers and program paths, and carries
 an allow over a harmless assignment such as `GIT_EDITOR=true`. Every target
-runs it for denies, and Claude, Cursor, and OpenCode for asks too. A `text` predicate matches as a substring anywhere after the command, so
+runs it for denies, and Claude and the whole-policy hosts for asks too. A `text` predicate matches as a substring anywhere after the command, so
 a leading or trailing space in it anchors the match to a token boundary:
 `' -T'` matches `curl -T f` but not `-H Content-Type`. A deny rule
 may carry a one-line `reason`, what the agent should run instead; it is not a
-predicate. Claude delivers it through the shell-unwrap hook, OpenCode through
-the shell-unwrap plugin, Pi through the permission system's deny `reason` and
-the shell-unwrap extension, and Codex as the forbidden rule's `justification`
-and through the shell-unwrap hook.
+predicate. Claude and Antigravity deliver it through the shell-unwrap hook,
+OpenCode through the shell-unwrap plugin, Pi through the shell-unwrap
+extension, and Codex as the forbidden rule's `justification` and through the
+shell-unwrap hook.
 
 ```yaml
 options:
@@ -332,8 +317,7 @@ lossy predicate combinations are errors.
 Each `mcp/<id>.yaml` or `mcp.local/<id>.yaml` declares one server, registered
 under its file name by every target it applies to. A local server sets `command` with optional `args` and
 `env`; a remote one sets `url`. `targets.<target>.native.command` replaces the
-command for one target, such as an absolute path for Cursor, which starts
-servers without the login shell's `PATH`.
+command for one target, such as an absolute path.
 
 `tools` maps an exact tool name to `allow`, `ask`, or `deny`. A tool it does
 not name follows the target's own default and any patch rule.
@@ -347,16 +331,12 @@ tools:
   browser_snapshot: allow
   browser_click: ask
   browser_run_code: deny
-targets:
-  cursor:
-    omit: [tools]
 ```
 
 | Target | Generated pointers |
 | --- | --- |
 | Claude | `type` (`stdio` or `http`) and the fields under `mcpServers/<id>` in `<home>/.claude.json` |
 | Codex | the fields under `mcp_servers/<id>` in `config.toml` |
-| Cursor | the fields under `mcpServers/<id>` in `<home>/.cursor/mcp.json` |
 | OpenCode | `mcp/servers/<id>` as `type: local` with one `command` array and `environment`, or `type: remote` with `url` |
 | Pi | the fields under `mcpServers/<id>` in `<home>/.pi/agent/mcp.json`, plus the source `description` |
 | Antigravity | the fields under `mcpServers/<id>` in `<home>/.gemini/config/mcp_config.json` |
@@ -365,7 +345,6 @@ targets:
 | --- | --- |
 | Claude | `mcp__<id>__<tool>` in `permissions.allow`, `ask`, or `deny` of `settings.json` |
 | Codex | `mcp_servers/<id>/tools/<tool>/approval_mode` as `approve` or `prompt`; a deny joins `mcp_servers/<id>/disabled_tools`, which hides the tool |
-| Cursor | an allow joins `mcpAllowlist` as `<id>:<tool>` in `permissions.json`; an unlisted tool asks; a deny needs `tools` in `targets.cursor.omit` |
 | OpenCode | `{action: <id>_<tool>, resource: "*", effect}` after the policy's rules in `permissions` |
 | Pi | `<id>:<tool>` in the permission system's `permission/mcp` map; a deny also hides the tool |
 | Antigravity | an allow or ask becomes `mcp(<id>/<tool>)` in the CLI's `permissions`; a deny joins `mcpServers/<id>/disabledTools`, which hides the tool |
@@ -377,7 +356,6 @@ Its `tools` decisions still lower, so that session keeps them.
 | --- | --- | --- |
 | Claude | not in `.claude.json`; `<home>/.claude/mcp/<id>.json` holds its `mcpServers/<id>` entry, with any `claude-mcp` patch operation inside that entry applied there, and the compiler deletes `mcpServers/<id>` from `.claude.json` | `claude --mcp-config ~/.claude/mcp/<id>.json` |
 | Codex | `mcp_servers/<id>/enabled = false` | `codex -c mcp_servers.<id>.enabled=true` |
-| Cursor | unsupported: the on/off state is per project, outside `mcp.json`; needs `enabled` in `targets.cursor.omit`, and the server stays on | the MCP toggle in Cursor, saved for that project |
 | OpenCode | `mcp/servers/<id>/disabled: true` | the MCP servers dialog, space on the server |
 | Pi | `mcpServers/<id>/enabled: false` | none per session: `/mcp`, "Enable in this project" in a trusted project, which writes a `.pi/mcp.json` override; a plain enable rewrites the owned `enabled` in `~/.pi/agent/mcp.json`, and the next sync refuses it |
 | Antigravity | `mcpServers/<id>/disabled: true` | none per session: `agy mcp enable` rewrites the owned `disabled` in `mcp_config.json`, and the next sync refuses it |
@@ -390,8 +368,8 @@ through the target's environment interpolation or native login.
 
 ## Target blocks
 
-`targets` is a mapping whose only keys are `claude`, `cursor`, `codex`,
-`opencode`, `pi`, and `antigravity`. A target block has exactly these optional mappings:
+`targets` is a mapping whose only keys are `claude`, `codex`, `opencode`,
+`pi`, and `antigravity`. A target block has exactly these optional mappings:
 
 ```yaml
 targets:
@@ -430,7 +408,6 @@ Target compilers own their native schemas. The supported typed fields are:
 | Target | Source kinds and typed fields |
 | --- | --- |
 | Claude | Skills and commands: native Claude skill frontmatter, including `hooks` and fork `background`. Agents: native Claude agent frontmatter including `model`, `tools`, `disallowedTools`, permission mode, turn limits, isolation, memory, initial prompt, skills, `mcpServers`, `hooks`, `autoCompactWindow`, `omitClaudeMd`, and the `observer` fields. |
-| Cursor | Rules: `description`, `globs`, `alwaysApply`; `globs` requires `alwaysApply: false`. Skills and commands: `name`, `description`, `license`, `paths`, `disable-model-invocation`, `metadata`. Agents: `model`, `readonly`, `tools`. |
 | Codex / ChatGPT Desktop | Rules: `rules` containing `pattern` (a token may list alternatives), `decision`, and optional `justification`. Skills and commands: `name`, `description`, `license`, `metadata`, `allowed-tools`, `openai` (typed UI, policy and dependencies). Agents: `name`, `description`, `developer_instructions`, `model`, `model_reasoning_effort`, `model_reasoning_summary`, `model_verbosity`, `features`, `skills`, `nickname_candidates`, `personality`, `service_tier`. See the target reference for nested fields. |
 | OpenCode | Skills: `name`, `description`, `license`, `metadata`, `compatibility`. Commands: `name`, `description`, `agent`, `subagent`, `model`. Agents: `description`, `model`, `request`, `mode`, `hidden`, `color`, `steps`, `disabled`, `permissions`. |
 | Pi | Skills: `name`, `description`, `license`, `metadata`, `compatibility`. Commands: `description`, `argument-hint`. Agents: `description`, `display_name`, `tools`, `model`, `thinking`, `max_turns`, `prompt_mode`, `inherit_context`, `run_in_background`, `enabled`, `locked`, `permission`. |
@@ -453,7 +430,6 @@ surface. Current native-pointer exclusions are:
 | Target | Raw root | Excluded paths |
 | --- | --- | --- |
 | Claude | `<home>/.claude` | `settings.json` |
-| Cursor | `<home>/.cursor` | `cli-config.json`, `permissions.json`, `settings.json`, `mcp.json` |
 | Codex | `<home>/.codex` | `config.toml`, `rules/coding-agents.rules` |
 | OpenCode V1 | `<home>/.config/opencode` | `opencode.json` |
 | Pi | `<home>/.pi/agent` | `settings.json`, `mcp.json`, `extensions/pi-permission-system/config.json`, `extensions/pi-autoformat/config.json` |
@@ -473,11 +449,6 @@ be mode `0600`. The named patch surfaces are:
 | --- | --- |
 | `claude-settings` | `<home>/.claude/settings.json` |
 | `claude-mcp` | `<home>/.claude.json` |
-| `cursor-cli-config` | `<home>/.cursor/cli-config.json` |
-| `cursor-permissions` | `<home>/.cursor/permissions.json` |
-| `cursor-settings` | `<home>/.cursor/settings.json` |
-| `cursor-mcp` | `<home>/.cursor/mcp.json` |
-| `cursor-hooks` | `<home>/.cursor/hooks.json` |
 | `codex` | `<home>/.codex/config.toml` |
 | `opencode` | `<home>/.config/opencode/opencode.json` |
 | `pi-settings` | `<home>/.pi/agent/settings.json` |
@@ -488,6 +459,7 @@ be mode `0600`. The named patch surfaces are:
 | `antigravity-mcp` | `<home>/.gemini/config/mcp_config.json` |
 | `antigravity-hooks` | `<home>/.gemini/config/hooks.json` |
 | `antigravity-app` | `<home>/.gemini/config/config.json` |
+| `grok` | `<home>/.grok/config.toml` |
 
 Patches operate on named JSON/TOML pointers and preserve unnamed native
 fields. A top-level `enabled: false` makes a patch write nothing, so the
@@ -497,7 +469,7 @@ a `set` that agrees with the generated value, an `extend` onto a generated
 list, or an `overlay` onto a generated map. Every other overlap, including an
 ancestor or descendant pointer, is a clash and is rejected. Target compilers
 additionally enforce their own exclusions, such as OpenCode's command-policy
-exclusion and Cursor Desktop's terminal-allowlist exclusion.
+exclusion.
 
 ## Ownership and publication
 

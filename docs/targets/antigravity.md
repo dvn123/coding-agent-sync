@@ -76,8 +76,8 @@ Antigravity resolves deny over ask over allow, as Claude does, and a
 command policy is shell-unwrap's hook, registered as `coding-agents` in
 `hooks.json`. The CLI loads it (`antigravity.command-policy`); the App reads
 the same root, but no probe drives the App. It reads Claude's whole
-permission set from `hooks/shell-unwrap.json` and answers as Claude's hook
-does: an allow as `auto_approve`, which still yields to the user's own deny
+permission set, the deny reasons, and the policy from `hooks/shell-unwrap.json`
+(`claude.unwrap_policy_file`) and answers as Claude's hook does: an allow as `auto_approve`, which still yields to the user's own deny
 and ask rules, an ask as `force_ask`, which prompts past an allow rule or an
 "always allow" grant, and a deny with its reason. A command no rule decides
 gets `ask`, which an "always allow" grant still passes. A hook that fails

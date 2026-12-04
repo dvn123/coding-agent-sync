@@ -223,27 +223,6 @@ def test_value_a_patch_stops_writing_is_removed_unless_edited(tmp_path: Path) ->
     assert manifest["entries"] == []
 
 
-def test_native_patch_is_applied_without_target_schema_validation(
-    tmp_path: Path,
-) -> None:
-    config_root = tmp_path / "config"
-    path = tmp_path / "home/settings.json"
-    plan = prepare_plan_native(
-        config_root=config_root,
-        native_values=(),
-        native_patches=(
-            NativePatch(
-                "fixture",
-                path,
-                (Operation("set", ("opaque",), ["unvalidated"]),),
-                config_root / "patch",
-            ),
-        ),
-    )
-    apply_native_plan(plan)
-    assert json.loads(path.read_text()) == {"opaque": ["unvalidated"]}
-
-
 def test_manifest_is_strict_for_current_plan_targets(tmp_path: Path) -> None:
     config_root = tmp_path / "config"
     write(
@@ -298,15 +277,6 @@ def test_native_plan_rejects_ambiguous_targets_and_formats(tmp_path: Path) -> No
             native_values=(
                 NativeValue("fixture", tmp_path / "one.json", ("x",), 1),
                 NativeValue("fixture", tmp_path / "two.json", ("y",), 2),
-            ),
-            native_patches=(),
-        )
-    with pytest.raises(NativeConfigError, match="conflicting native surface target"):
-        prepare_plan_native(
-            config_root=tmp_path / "config",
-            native_values=(
-                NativeValue("alpha", tmp_path / "shared.json", ("x",), 1),
-                NativeValue("beta", tmp_path / "shared.json", ("y",), 2),
             ),
             native_patches=(),
         )

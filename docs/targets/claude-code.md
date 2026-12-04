@@ -22,8 +22,9 @@ emits it and its `effort`; one without emits `model: inherit` and no effort,
 so the subagent follows the parent conversation deliberately.
 
 Claude receives portable command, tool, workspace, secret-path, and
-secret-name permissions in `settings.json`. It is one of the two targets with
-an exact portable command-policy projection. `unmatched: allow` lands as a
+secret-name permissions in `settings.json`; the `Bash(...)` rules stay
+native, and the shell-unwrap hook reads them and answers allow, ask, deny, or
+nothing. `unmatched: allow` lands as a
 bare `Bash` allow, which every deny rule outranks; `unmatched: sandbox` lands
 as `sandbox.enabled` and `sandbox.autoAllowBashIfSandboxed`, with no bare
 allow, so a patch must not set those two keys; the permission mode stays a
@@ -46,9 +47,11 @@ and `timeout`, `time`, `nice`, `nohup`, `stdbuf`, `command`, `builtin`, and
 `noglob` before it matches a deny or ask rule, and retries the rule behind a
 bare `xargs`. So `/usr/bin/git push -f` and `/usr/bin/env rm -rf x` need no
 copies, and neither do those wrappers. `xargs` with options gets none either,
-nor does any wrapper whose vendored shell-unwrap grammar names the command or
-scripts it runs (`samply record`, `py-spy record`, `hyperfine`): the hook
-peels those for its guards, and asks when it cannot run. An allow strips
+nor does any wrapper `shell-unwrap wrappers` lists (`samply record`,
+`py-spy record`, `hyperfine`, the scripts they run included): the hook peels
+those for its guards, and asks when it cannot run. A declared wrapper that
+list lacks gets copies of every ask and deny rule, which Codex's and the
+whole-policy hosts' `shell-unwrap.json` reuse. An allow strips
 only the assignments Claude lists as safe; the hook carries an allow over the
 other harmless ones (`GIT_EDITOR=true`). Claude also
 looks past a leading redirect (`2>&1 rm -rf x`), so that shape needs no
@@ -67,15 +70,14 @@ substitution, a subshell, or a wrapper it does not peel (`env -i`, `env -u`,
 deny rules already catch peeled spellings except behind `xargs` with options,
 and it never shows the model a deny rule's `reason`. Whenever
 it emits permissions, the compiler installs shell-unwrap's hook (source:
-<https://github.com/dvn123/shell-unwrap>, its Go source and dependencies
-vendored in `targets/shell-unwrap/` and built at sync time, shared with Codex,
-Cursor, Pi and OpenCode) at `hooks/shell-unwrap` as a `Bash|Monitor` PreToolUse hook
-with the `claude` argument; Monitor runs its `command` in the Bash tool's
+<https://github.com/dvn123/shell-unwrap>, built at sync time from its
+checkout, shared with Codex,
+Antigravity, Pi and OpenCode) at `hooks/shell-unwrap` as a `Bash|Monitor`
+PreToolUse hook with the `claude` argument; Grok Build runs the same hook; Monitor runs its `command` in the Bash tool's
 shell under the Bash rules, and its WebSocket form is left to Claude. The hook reads the deployed `permissions` and the
 reasons file, which maps every pattern a reasoned deny emits to its reason.
 It denies the command when any peeled spelling of a command in it matches a
-deny, in the OpenCode plugin's words and with the rule's reason, and asks
-when one matches an ask. It then reads the command as zsh will run it, quoting
+deny, with the rule's reason, and asks when one matches an ask. It then reads the command as zsh will run it, quoting
 removed and every run-time part (a variable, a substitution, a glob) as any
 text: it denies or asks when a guard matches every value, and allows only
 when an allow covers every value and no guard may match any; a redirect is

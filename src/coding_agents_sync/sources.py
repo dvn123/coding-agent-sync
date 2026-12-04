@@ -1,5 +1,6 @@
 import re
 import stat
+from collections.abc import Callable
 from itertools import combinations, product
 from pathlib import Path
 from typing import Annotated, Any, Literal, get_args
@@ -20,7 +21,7 @@ from pydantic import (
 
 from .io import load_yaml, split_frontmatter
 
-type ToolName = Literal["claude", "cursor", "opencode", "codex", "pi", "antigravity"]
+type ToolName = Literal["claude", "opencode", "codex", "pi", "antigravity"]
 TOOL_NAMES: frozenset[str] = frozenset(get_args(ToolName.__value__))
 RESERVED_RULE_STEMS: frozenset[str] = frozenset({"coding-agents-global"})
 
@@ -71,7 +72,6 @@ type Decision = Literal["allow", "ask", "deny"]
 MCP_NAME = re.compile(r"[A-Za-z0-9_-]+")
 type McpName = Annotated[str, StringConstraints(pattern=rf"^{MCP_NAME.pattern}$")]
 type Effort = Literal["low", "medium", "high", "xhigh", "max"]
-EFFORT_LEVELS: frozenset[str] = frozenset(get_args(Effort.__value__))
 
 
 class TargetBlock(StrictModel):
@@ -529,14 +529,8 @@ class CodexModelPolicyTarget(StrictModel):
     effort: str | None = None
 
 
-class CursorModelPolicyTarget(StrictModel):
-    # A Cursor model slug; Cursor agent files have no effort field.
-    model: str | None = None
-
-
 class ModelPolicyProfile(StrictModel):
     claude: ModelPolicyTarget = Field(default_factory=ModelPolicyTarget)
-    cursor: CursorModelPolicyTarget = Field(default_factory=CursorModelPolicyTarget)
     opencode: ModelPolicyTarget = Field(default_factory=ModelPolicyTarget)
     pi: ModelPolicyTarget = Field(default_factory=ModelPolicyTarget)
     codex: CodexModelPolicyTarget | None = None
@@ -555,23 +549,12 @@ class ModelPolicyDocument(StrictModel):
         return self
 
 
-class PermissionSource(BaseModel):
-    model_config = ConfigDict(frozen=True)
+class PermissionSource(PermissionPolicyDocument):
+    """The policy with the command rules merged from every fragment, and the
+    files both came from."""
 
     paths: tuple[Path, ...]
-    description: str
-    wrappers: dict[str, tuple[str, ...]]
-    assignments: tuple[str, ...] = ()
-    shell_options: tuple[str, ...] = ()
-    restructure: Restructure | None = None
-    prompts: Prompts | None = None
-    unmatched: Unmatched
-    tools: dict[PermissionTool, Decision]
-    workspace: WorkspacePermissions
-    secret_paths: tuple[str, ...]
-    secret_names: tuple[str, ...]
     commands: CommandPermissions
-    targets: TargetBlocks = Field(default_factory=lambda: TargetBlocks({}))
 
     @property
     def unsandboxed(self) -> Literal["ask", "allow"]:
@@ -630,8 +613,11 @@ class SourceBundle(BaseModel):
     mcp_servers: tuple[McpServerSource, ...] = ()
 
 
-def _model_error(path: Path, exc: ValidationError) -> SourceSchemaError:
-    return SourceSchemaError(f"{path}: {exc}")
+def _validate[M: BaseModel](model: type[M], path: Path, data: Any) -> M:
+    try:
+        return model.model_validate(data)
+    except ValidationError as exc:
+        raise SourceSchemaError(f"{path}: {exc}") from exc
 
 
 def load_markdown[S: SourceModel](path: Path, model: type[S]) -> S:
@@ -645,10 +631,7 @@ def load_markdown[S: SourceModel](path: Path, model: type[S]) -> S:
         meta = {}
     if not isinstance(meta, dict):
         raise SourceSchemaError(f"{path}: frontmatter must be a mapping")
-    try:
-        return model.model_validate({**meta, "path": path, "body": body.strip("\n")})
-    except ValidationError as exc:
-        raise _model_error(path, exc) from exc
+    return _validate(model, path, {**meta, "path": path, "body": body.strip("\n")})
 
 
 def _load_yaml(path: Path) -> dict[str, Any]:
@@ -662,13 +645,6 @@ def _load_yaml(path: Path) -> dict[str, Any]:
     if not isinstance(parsed, dict):
         raise SourceSchemaError(f"{path}: source must be a mapping")
     return parsed
-
-
-def load_model_policy(path: Path) -> ModelPolicyDocument:
-    try:
-        return ModelPolicyDocument.model_validate(_load_yaml(path))
-    except ValidationError as exc:
-        raise _model_error(path, exc) from exc
 
 
 def resolve_model_policy(
@@ -697,24 +673,19 @@ def load_permissions(root: Path, local_root: Path | None = None) -> PermissionSo
         raise SourceSchemaError(
             f"{unknown[0]}: permission YAML must be policy.yaml or commands/*.yaml"
         )
-    try:
-        policy = PermissionPolicyDocument.model_validate(_load_yaml(policy_path))
-    except ValidationError as exc:
-        raise _model_error(policy_path, exc) from exc
-
+    policy = _validate(PermissionPolicyDocument, policy_path, _load_yaml(policy_path))
     local_paths = (
         sorted(local_root.glob("*.yaml"))
         if local_root is not None and local_root.is_dir()
         else []
     )
-    fragments: list[tuple[Path, PermissionRulesDocument]] = []
-    for path in (*rule_paths, *local_paths):
-        try:
-            fragment = PermissionRulesDocument.model_validate(_load_yaml(path))
-        except ValidationError as exc:
-            raise _model_error(path, exc) from exc
-        if fragment.enabled:
-            fragments.append((path, fragment))
+    fragments = [
+        (path, fragment)
+        for path in (*rule_paths, *local_paths)
+        if (
+            fragment := _validate(PermissionRulesDocument, path, _load_yaml(path))
+        ).enabled
+    ]
 
     def rule_key(rule: CommandPermission) -> tuple[Any, ...]:
         return (
@@ -747,30 +718,20 @@ def load_permissions(root: Path, local_root: Path | None = None) -> PermissionSo
                 )
             owners[command], options[command] = path, tokens
 
-    try:
-        commands = CommandPermissions(
-            allow=bucket("allow"),
-            ask=bucket("ask"),
-            deny=bucket("deny"),
-            options=dict(sorted(options.items())),
-        )
-    except ValidationError as exc:
-        raise _model_error(root, exc) from exc
+    commands = _validate(
+        CommandPermissions,
+        root,
+        {
+            "allow": bucket("allow"),
+            "ask": bucket("ask"),
+            "deny": bucket("deny"),
+            "options": dict(sorted(options.items())),
+        },
+    )
     return PermissionSource(
+        **dict(policy),
         paths=(policy_path, *rule_paths, *local_paths),
-        description=policy.description,
-        wrappers=policy.wrappers,
-        assignments=policy.assignments,
-        shell_options=policy.shell_options,
-        restructure=policy.restructure,
-        prompts=policy.prompts,
-        unmatched=policy.unmatched,
-        tools=policy.tools,
-        workspace=policy.workspace,
-        secret_paths=policy.secret_paths,
-        secret_names=policy.secret_names,
         commands=commands,
-        targets=policy.targets,
     )
 
 
@@ -819,107 +780,80 @@ def with_home_paths(permissions: PermissionSource, home: Path) -> PermissionSour
     )
 
 
-def _load_many[S: SourceModel](
-    paths: list[Path], model: type[S]
-) -> tuple[list[S], list[str]]:
-    loaded = []
-    errors = []
-    for path in paths:
-        try:
-            source = load_markdown(path, model)
-        except SourceSchemaError as exc:
-            errors.append(str(exc))
-            continue
-        if source.enabled:
-            loaded.append(source)
-    return loaded, errors
+def _load_mcp_server(path: Path, *, local: bool) -> McpServerSource:
+    if local and stat.S_IMODE(path.stat().st_mode) != 0o600:
+        raise SourceSchemaError(f"{path}: local MCP server must use mode 0600")
+    return _validate(McpServerSource, path, {**_load_yaml(path), "path": path})
 
 
 def load_sources(config_root: Path) -> SourceBundle:
-    model_policy_path = config_root / "model-policy.yaml"
-    model_policy: ModelPolicyDocument | None = None
-    model_policy_errors: list[str] = []
-    if model_policy_path.exists():
+    """Every source below `config_root`, or one error naming each invalid one."""
+    errors: list[str] = []
+
+    def attempt[T](load: Callable[..., T], *args: Any, **options: Any) -> T | None:
         try:
-            model_policy = load_model_policy(model_policy_path)
+            return load(*args, **options)
         except SourceSchemaError as exc:
-            model_policy_errors.append(str(exc))
-    global_paths = (
-        [config_root / "global" / "AGENTS.md"]
-        if (config_root / "global" / "AGENTS.md").exists()
-        else []
-    )
-    globals_, global_errors = _load_many(global_paths, GlobalSource)
-    rules, rule_errors = _load_many(sorted(config_root.glob("rules/*.md")), RuleSource)
-    skills, skill_errors = _load_many(
-        sorted(config_root.glob("skills/*/SKILL.md")), SkillSource
-    )
-    commands, command_errors = _load_many(
-        sorted(config_root.glob("commands/*.md")), CommandSource
-    )
-    agents, agent_errors = _load_many(
-        sorted(config_root.glob("agents/*.md")), AgentSource
-    )
-    if model_policy is not None:
-        for agent in agents:
-            profile_name = agent.model_policy or model_policy.default
-            if profile_name not in model_policy.profiles:
-                model_policy_errors.append(
-                    f"{agent.path}: unknown model policy {profile_name!r}"
-                )
-    elif any(agent.model_policy for agent in agents):
-        model_policy_errors.append(
-            f"{config_root / 'model-policy.yaml'}: required by an agent model_policy"
+            errors.append(str(exc))
+            return None
+
+    def markdown[S: SourceModel](pattern: str, model: type[S]) -> tuple[S, ...]:
+        loaded = [
+            attempt(load_markdown, path, model)
+            for path in sorted(config_root.glob(pattern))
+        ]
+        return tuple(source for source in loaded if source and source.enabled)
+
+    policy_path = config_root / "model-policy.yaml"
+    model_policy = (
+        attempt(
+            lambda: _validate(ModelPolicyDocument, policy_path, _load_yaml(policy_path))
         )
-    mcp_servers: list[McpServerSource] = []
-    mcp_errors: list[str] = []
-    local_mcp_paths = sorted(config_root.glob("mcp.local/*.yaml"))
-    for path in (*sorted(config_root.glob("mcp/*.yaml")), *local_mcp_paths):
-        if path in local_mcp_paths and stat.S_IMODE(path.stat().st_mode) != 0o600:
-            mcp_errors.append(f"{path}: local MCP server must use mode 0600")
+        if policy_path.exists()
+        else None
+    )
+    globals_ = markdown("global/AGENTS.md", GlobalSource)
+    rules = markdown("rules/*.md", RuleSource)
+    skills = markdown("skills/*/SKILL.md", SkillSource)
+    commands = markdown("commands/*.md", CommandSource)
+    agents = markdown("agents/*.md", AgentSource)
+    if model_policy is not None:
+        errors += [
+            f"{agent.path}: unknown model policy {name!r}"
+            for agent in agents
+            if (name := agent.model_policy or model_policy.default)
+            not in model_policy.profiles
+        ]
+    elif not policy_path.exists() and any(agent.model_policy for agent in agents):
+        errors.append(f"{policy_path}: required by an agent model_policy")
+    servers: dict[str, McpServerSource] = {}
+    local_paths = sorted(config_root.glob("mcp.local/*.yaml"))
+    for path in (*sorted(config_root.glob("mcp/*.yaml")), *local_paths):
+        server = attempt(_load_mcp_server, path, local=path in local_paths)
+        if server is None:
             continue
-        try:
-            server = McpServerSource.model_validate({**_load_yaml(path), "path": path})
-        except SourceSchemaError as exc:
-            mcp_errors.append(str(exc))
-            continue
-        except ValidationError as exc:
-            mcp_errors.append(str(_model_error(path, exc)))
-            continue
-        if any(other.id == server.id for other in mcp_servers):
-            mcp_errors.append(f"{path}: MCP server {server.id!r} is already declared")
-            continue
-        mcp_servers.append(server)
-    permission_root = config_root / "permissions"
-    permission_errors: list[str] = []
-    permissions: list[PermissionSource] = []
-    if permission_root.exists():
-        try:
-            permissions.append(
-                load_permissions(permission_root, config_root / "permissions.local")
-            )
-        except SourceSchemaError as exc:
-            permission_errors.append(str(exc))
-    errors = (
-        model_policy_errors
-        + global_errors
-        + rule_errors
-        + skill_errors
-        + command_errors
-        + agent_errors
-        + mcp_errors
-        + permission_errors
+        if server.id in servers:
+            errors.append(f"{path}: MCP server {server.id!r} is already declared")
+        servers[server.id] = servers.get(server.id, server)
+    permissions = (
+        attempt(
+            load_permissions,
+            config_root / "permissions",
+            config_root / "permissions.local",
+        )
+        if (config_root / "permissions").exists()
+        else None
     )
     if errors:
         joined = "\n".join(f"- {error}" for error in errors)
         raise SourceSchemaError(f"invalid coding-agent source(s):\n{joined}")
     return SourceBundle(
-        globals=tuple(globals_),
-        rules=tuple(rules),
-        skills=tuple(skills),
-        commands=tuple(commands),
-        agents=tuple(agents),
+        globals=globals_,
+        rules=rules,
+        skills=skills,
+        commands=commands,
+        agents=agents,
         model_policy=model_policy,
-        permissions=permissions[0] if permissions else None,
-        mcp_servers=tuple(mcp_servers),
+        permissions=permissions,
+        mcp_servers=tuple(servers.values()),
     )

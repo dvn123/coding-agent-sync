@@ -15,7 +15,6 @@ from typing import Any
 from .sources import (
     AgentSource,
     CommandSource,
-    McpServerSource,
     PermissionSource,
     ToolName,
 )
@@ -44,16 +43,6 @@ def _codex_gated(permissions: PermissionSource) -> bool:
     deny, which disables the tool."""
     return any(
         decision != "allow" and (tool, decision) != ("websearch", "deny")
-        for tool, decision in permissions.tools.items()
-    )
-
-
-def _cursor_gated(permissions: PermissionSource) -> bool:
-    """A tool decision other than Desktop's default: file tools run unasked in
-    the workspace (`cursor-desktop.tool-defaults`), while web tools ask in a
-    session but not in a subagent, and an in-app toggle can change that."""
-    return any(
-        decision != "allow" or tool in {"webfetch", "websearch"}
         for tool, decision in permissions.tools.items()
     )
 
@@ -179,86 +168,6 @@ LIMITATIONS = (
         "command in the sandbox; Codex retired `untrusted`.",
         lambda permissions: permissions.unmatched == "allow",
         probe="codex.unmatched-ask",
-    ),
-    Limitation(
-        "cursor",
-        CommandSource,
-        "execution",
-        "Cursor skills have no delegated execution.",
-        _delegated,
-        probe="cursor-desktop.skill-execution",
-    ),
-    Limitation(
-        "cursor",
-        AgentSource,
-        "effort",
-        "Cursor agent files have no effort field.",
-        lambda agent: agent.effort is not None,
-        probe="cursor-desktop.agent-fields",
-    ),
-    Limitation(
-        "cursor",
-        AgentSource,
-        "deny",
-        "Cursor agent files list the tools an agent may use, not those it may "
-        "not; `readonly` stands in for edits only.",
-        lambda agent: bool(set(agent.deny) - {"edit"}),
-        probe="cursor-desktop.agent-fields",
-    ),
-    Limitation(
-        "cursor",
-        PermissionSource,
-        "tools",
-        "Cursor Desktop's permission file, which the CLI reads too, has no "
-        "per-tool channel; only its default holds, file tools running unasked "
-        "in the workspace.",
-        _cursor_gated,
-        probe="cursor-desktop.permission-channels",
-    ),
-    Limitation(
-        "cursor",
-        PermissionSource,
-        "workspace",
-        "Cursor Desktop's permission file, which the CLI reads too, has no "
-        "directory channel.",
-        _directories,
-        probe="cursor-desktop.permission-channels",
-    ),
-    Limitation(
-        "cursor",
-        PermissionSource,
-        "secret_names",
-        "Cursor Desktop's permission file, which the CLI reads too, has no "
-        "environment-variable channel.",
-        lambda permissions: bool(permissions.secret_names),
-        probe="cursor-desktop.permission-channels",
-    ),
-    Limitation(
-        "cursor",
-        PermissionSource,
-        "unmatched",
-        "Cursor Desktop's permission file, which the CLI reads too, has no deny "
-        "list, so `unrestricted` there would run every guarded command.",
-        lambda permissions: permissions.unmatched == "allow",
-        probe="cursor-desktop.permission-channels",
-    ),
-    Limitation(
-        "cursor",
-        McpServerSource,
-        "tools",
-        "Cursor Desktop's permission file, which the CLI reads too, has no MCP "
-        "deny list.",
-        lambda server: "deny" in server.tools.values(),
-        probe="cursor-desktop.permission-channels",
-    ),
-    Limitation(
-        "cursor",
-        McpServerSource,
-        "enabled",
-        "Cursor keeps a server's on/off state per project, outside mcp.json, so "
-        "a user-level server cannot start off.",
-        lambda server: not server.enabled,
-        probe="cursor-agent.mcp-enablement",
     ),
     Limitation(
         "opencode",

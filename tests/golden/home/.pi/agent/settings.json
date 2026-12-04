@@ -1,6 +1,6 @@
 {
   "packages": [
-    "npm:@gotgenes/pi-permission-system@42.0.0",
-    "npm:@gotgenes/pi-subagents@25.0.5"
+    "npm:@gotgenes/pi-permission-system@46.1.0",
+    "npm:@gotgenes/pi-subagents@26.0.2"
   ]
 }

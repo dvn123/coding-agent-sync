@@ -9,41 +9,34 @@ from pydantic import ConfigDict, Field
 
 from ..ir import applies_to, resolve
 from ..models import SyncContext
-from ..output.plan import (
-    Diagnostic,
-    NativeValue,
-    OwnedFile,
-    OwnedTree,
-    Plan,
-)
+from ..output.plan import Diagnostic, OwnedTree, Plan
 from ..sources import (
     AgentSource,
-    McpServerSource,
     PermissionSource,
     SkillSource,
     SourceBundle,
     StrictModel,
-    resolve_model_policy,
 )
 from .claude import shell_entries as claude_shell_entries
 from .permissions import (
     UNWRAP_HOOK_PATH,
-    UNWRAP_TIMEOUT_SECONDS,
     literal_directories,
+    pre_tool_hook,
     unwrap_binary,
     unwrap_command,
     unwrap_rules_file,
+    unwrap_unavailable,
 )
 from .support import (
+    Emitter,
+    Servers,
     bundled_files,
-    collision_error,
-    declared_trees,
     frontmatter,
-    mcp_servers,
+    instructions,
+    markdown,
     mcp_tool_decisions,
-    native_inputs,
     shared_skill,
-    skill_collisions,
+    skill_fields,
 )
 
 
@@ -168,12 +161,7 @@ def codex_skill(
     native = resolved[0].native
     meta, issues = frontmatter(
         skill.path,
-        {
-            "name": skill.name,
-            "description": skill.description,
-            **({"license": skill.license} if skill.license else {}),
-            **({"metadata": skill.metadata} if skill.metadata else {}),
-        },
+        skill_fields(skill, "license", "metadata"),
         native.model_copy(update={"openai": None}),
         resolved[0].raw,
     )
@@ -225,8 +213,7 @@ def _tree(
             metadata, sort_keys=False, allow_unicode=True
         ).encode()
 
-    header = yaml.safe_dump(meta, sort_keys=False, allow_unicode=True).rstrip()
-    files[Path("SKILL.md")] = f"---\n{header}\n---\n\n{body.rstrip()}\n".encode()
+    files[Path("SKILL.md")] = markdown(meta, body)
     return OwnedTree(
         root / directory,
         tuple(sorted(files.items())),
@@ -348,51 +335,26 @@ def _command_rules(
 # hook denies when it cannot run, so the guards fail closed.
 # Codex runs it only once the user trusts it in `/hooks`. The deny stands in
 # for an ask, so with approval policy `never` a hook that cannot run passes.
-UNWRAP_UNAVAILABLE = {
-    "hookSpecificOutput": {
-        "hookEventName": "PreToolUse",
-        "permissionDecision": "deny",
-        "permissionDecisionReason": (
-            "shell-unwrap could not run, so its guards were not checked"
-        ),
-    }
-}
-
-
-def _unwrap_hook(
-    root: Path, permissions: PermissionSource
-) -> tuple[list[OwnedFile], list[NativeValue]]:
+def _unwrap_hook(em: Emitter, permissions: PermissionSource) -> None:
     """The hook and its deny rules, or nothing when no command is denied."""
-    script = root / UNWRAP_HOOK_PATH
+    script = em.root / UNWRAP_HOOK_PATH
     rules = unwrap_rules_file(
         script.with_suffix(".json"),
-        root,
+        em.root,
         permissions,
         claude_shell_entries,
         asks=False,
     )
     if rules is None:
-        return [], []
+        return
     command = unwrap_command(
         shlex.quote(script.as_posix()),
         "codex",
-        UNWRAP_UNAVAILABLE,
+        unwrap_unavailable("deny"),
         silent_in_bypass=True,
     )
-    hook = {
-        "matcher": "Bash",
-        "hooks": [
-            {
-                "type": "command",
-                "command": command,
-                "timeout": UNWRAP_TIMEOUT_SECONDS,
-            }
-        ],
-    }
-    return [
-        unwrap_binary(script, root),
-        rules,
-    ], [NativeValue("codex", root / "config.toml", ("hooks", "PreToolUse"), [hook])]
+    em.files += [unwrap_binary(script, em.root), rules]
+    em.set("codex", ("hooks", "PreToolUse"), [pre_tool_hook("Bash", command)])
 
 
 def _agent_toml(
@@ -424,11 +386,12 @@ def _agent_toml(
 
 
 PROFILE = "coding-agents"
+RULES_FILE = Path("rules/coding-agents.rules")
 
 
 def _permission_profile(
-    permissions: PermissionSource, selected: str, home: Path, config: Path
-) -> list[NativeValue]:
+    em: Emitter, permissions: PermissionSource, selected: str
+) -> None:
     """Define a permissions profile that extends Codex's `:workspace` sandbox,
     and select `selected`, which is that profile unless the source names a
     built-in one.
@@ -442,7 +405,7 @@ def _permission_profile(
 
     def absolute(path: str) -> str:
         if path.startswith("~/"):
-            return str(home / path.removeprefix("~/"))
+            return str(em.ctx.home / path.removeprefix("~/"))
         # A `**/` secret path matches at any depth anywhere.
         return f"/{path}" if path.startswith("**/") else path
 
@@ -466,27 +429,24 @@ def _permission_profile(
             for path in (*permissions.workspace.deny, *permissions.secret_paths)
         },
     }
-    profile = ("permissions", PROFILE)
-    values = [
-        NativeValue("codex", config, ("default_permissions",), selected),
-        NativeValue(
-            "codex", config, (*profile, "description"), permissions.description
-        ),
-        NativeValue("codex", config, (*profile, "extends"), ":workspace"),
-        NativeValue("codex", config, (*profile, "filesystem"), filesystem),
-    ]
+    em.set("codex", ("default_permissions",), selected)
+    em.set_each(
+        "codex",
+        ("permissions", PROFILE),
+        {
+            "description": permissions.description,
+            "extends": ":workspace",
+            "filesystem": filesystem,
+        },
+    )
     # Commands never see a secret variable; a command that names one is not
     # refused, since prefix rules cannot match text.
     if permissions.secret_names:
-        values.append(
-            NativeValue(
-                "codex",
-                config,
-                ("shell_environment_policy", "exclude"),
-                list(permissions.secret_names),
-            )
+        em.set(
+            "codex",
+            ("shell_environment_policy", "exclude"),
+            list(permissions.secret_names),
         )
-    return values
 
 
 # Codex's per-tool approval modes, which outrank the server's
@@ -494,80 +454,60 @@ def _permission_profile(
 CODEX_APPROVAL_MODES = {"allow": "approve", "ask": "prompt"}
 
 
-def _mcp_tool_values(
-    servers: list[tuple[McpServerSource, dict[str, Any]]], config: Path
-) -> list[NativeValue]:
-    values = []
+def _mcp_tool_values(em: Emitter, servers: Servers) -> None:
     disabled: dict[str, list[str]] = {}
     for server, tool, decision in mcp_tool_decisions(servers):
         if decision == "deny":
             disabled.setdefault(server, []).append(tool)
         else:
-            values.append(
-                NativeValue(
-                    "codex",
-                    config,
-                    ("mcp_servers", server, "tools", tool, "approval_mode"),
-                    CODEX_APPROVAL_MODES[decision],
-                )
+            em.set(
+                "codex",
+                ("mcp_servers", server, "tools", tool, "approval_mode"),
+                CODEX_APPROVAL_MODES[decision],
             )
-    values.extend(
-        NativeValue("codex", config, ("mcp_servers", server, "disabled_tools"), tools)
-        for server, tools in disabled.items()
-    )
-    return values
+    for server, tools in disabled.items():
+        em.set("codex", ("mcp_servers", server, "disabled_tools"), tools)
 
 
 def compile_codex(ctx: SyncContext, sources: SourceBundle) -> Plan:
-    root = ctx.codex
-    files: list[OwnedFile] = []
-    trees = declared_trees(
-        root, (("rules", "file"), ("skills", "dir"), ("agents", "file"))
+    em = Emitter(
+        ctx,
+        "codex",
+        "Codex",
+        ctx.home / ".codex",
+        {"rules": "file", "skills": "dir", "agents": "file"},
+        {"codex": ("config.toml", "codex")},
     )
-    diagnostics: list[Diagnostic] = []
-    globals_, issues = resolve("codex", sources.globals[:1])
-    diagnostics.extend(issues)
+    root = em.root
+    globals_ = em.resolve(sources.globals[:1])
     # Codex has no rules directory: every rule joins the global instructions,
     # and a rule's native prefix rules join the generated rules file.
-    rules_, issues = resolve("codex", sources.rules, CodexRuleNative, raw=False)
-    diagnostics.extend(issues)
-    if parts := [item.source.body.rstrip() for item in (*globals_, *rules_)]:
-        files.append(
-            OwnedFile(root / "AGENTS.md", ("\n\n".join(parts) + "\n").encode(), root)
-        )
+    rules_ = em.resolve(sources.rules, CodexRuleNative, raw=False)
+    if texts := [item.source for item in (*globals_, *rules_)]:
+        em.file("AGENTS.md", instructions(*texts))
     rules = [
         (rule.source.path.name, item) for rule in rules_ for item in rule.native.rules
     ]
     command_rules, issues = _command_rules(sources.permissions)
-    rules.extend(command_rules)
-    diagnostics.extend(issues)
-    if content := _rule_text(rules):
-        files.append(
-            OwnedFile(root / "rules" / "coding-agents.rules", content, root / "rules")
-        )
+    em.diagnostics += issues
+    if content := _rule_text([*rules, *command_rules]):
+        em.file(RULES_FILE, content)
     for skill in sources.skills:
         if applies_to(skill, "codex") and not shared_skill(skill):
             tree, issues = codex_skill(skill, root / "skills")
-            diagnostics.extend(issues)
-            trees.extend(tree)
+            em.diagnostics += issues
+            em.trees += tree
     # Codex has no custom prompts left, so a command becomes a skill that only
     # the user invokes.
-    collisions = skill_collisions(sources, "codex")
-    commands, issues = resolve("codex", sources.commands, CodexSkillNative)
-    diagnostics.extend(issues)
-    for resolved in commands:
-        command, native = resolved.source, resolved.native
-        if command.stem in collisions:
-            diagnostics.append(collision_error(command))
-            continue
-        meta, issues = frontmatter(
+    for item in em.commands_as_skills(sources, CodexSkillNative):
+        command, native = item.source, item.native
+        meta = em.meta(
             command.path,
             {"name": command.stem, "description": command.description},
             native.model_copy(update={"openai": None}),
-            resolved.raw,
+            item.raw,
         )
-        diagnostics.extend(issues)
-        trees.append(
+        em.trees.append(
             _tree(
                 command.stem,
                 command.body,
@@ -577,111 +517,45 @@ def compile_codex(ctx: SyncContext, sources: SourceBundle) -> Plan:
                 explicit_only=True,
             )
         )
-    agents, issues = resolve("codex", sources.agents, CodexAgentNative)
-    diagnostics.extend(issues)
-    for resolved in agents:
-        agent, native = resolved.source, resolved.native
-        policy = resolve_model_policy(sources, agent, "codex")
+    for item in em.resolve(sources.agents, CodexAgentNative):
+        agent, native = item.source, item.native
+        policy = em.model_policy(sources, item, ("model", "model_reasoning_effort"))
         if policy is not None:
-            conflicts = {"model", "model_reasoning_effort"} & (
-                resolved.block.native.keys() | resolved.raw.keys()
-            )
-            if agent.effort:
-                conflicts.add("effort")
-            if conflicts:
-                diagnostics.append(
-                    Diagnostic(
-                        "error",
-                        "model policy owns Codex fields: "
-                        + ", ".join(sorted(conflicts)),
-                        agent.path,
-                    )
-                )
             native = native.model_copy(
-                update={
-                    "model": policy.model,
-                    "model_reasoning_effort": policy.effort,
-                }
+                update={"model": policy.model, "model_reasoning_effort": policy.effort}
             )
         try:
-            content = _agent_toml(agent, native, resolved.raw)
+            content = _agent_toml(agent, native, item.raw)
         except ValueError as exc:
-            diagnostics.append(Diagnostic("error", str(exc), agent.path))
+            em.error(str(exc), agent.path)
             continue
-        files.append(
-            OwnedFile(root / "agents" / f"{agent.stem}.toml", content, root / "agents")
-        )
-        if resolved.raw:
-            diagnostics.append(
-                Diagnostic("warning", "using unvalidated raw target fields", agent.path)
-            )
-    selected_profile = PROFILE
-    hook_values: list[NativeValue] = []
-    if permissions := sources.permissions:
-        resolved_permissions, issues = resolve(
-            "codex", [permissions], CodexPermissionNative, raw=False
-        )
-        diagnostics.extend(issues)
-        for resolved in resolved_permissions:
-            selected_profile = resolved.native.default_permissions or PROFILE
-        if (
-            permissions.unmatched == "sandbox"
-            and selected_profile == ":danger-full-access"
-        ):
-            diagnostics.append(
-                Diagnostic(
-                    "error",
-                    "unmatched: sandbox runs unlisted commands in Codex's sandbox, "
-                    "which default_permissions :danger-full-access turns off",
-                    permissions.paths[0],
-                )
-            )
-        hook_files, hook_values = _unwrap_hook(root, permissions)
-        files.extend(hook_files)
+        em.file(f"agents/{agent.stem}.toml", content)
+        if item.raw:
+            em.warn("using unvalidated raw target fields", agent.path)
     # Codex discovers skills/ and agents/*.toml itself, so config.toml carries
     # no registration for them.
-    servers, issues = mcp_servers(sources, "codex")
-    diagnostics.extend(issues)
-    websearch_denied = bool(
-        sources.permissions and sources.permissions.tools.get("websearch") == "deny"
-    )
-    native_values = [
-        *(
-            _permission_profile(
-                sources.permissions, selected_profile, ctx.home, root / "config.toml"
+    selected = PROFILE
+    if permissions := sources.permissions:
+        for item in em.resolve([permissions], CodexPermissionNative, raw=False):
+            selected = item.native.default_permissions or PROFILE
+        if permissions.unmatched == "sandbox" and selected == ":danger-full-access":
+            em.error(
+                "unmatched: sandbox runs unlisted commands in Codex's sandbox, "
+                "which default_permissions :danger-full-access turns off",
+                permissions.paths[0],
             )
-            if sources.permissions
-            else []
-        ),
-        *(
-            (NativeValue("codex", root / "config.toml", ("web_search",), "disabled"),)
-            if websearch_denied
-            else ()
-        ),
-        *(
-            NativeValue(
-                "codex", root / "config.toml", ("mcp_servers", server.id, key), value
-            )
-            for server, fields in servers
-            for key, value in {
-                **fields,
-                **({} if server.enabled else {"enabled": False}),
-            }.items()
-        ),
-        *_mcp_tool_values(servers, root / "config.toml"),
-        *hook_values,
-    ]
-    native = native_inputs(
-        config_root=ctx.config_root,
-        target="codex",
-        root=root,
-        surfaces=(("codex", root / "config.toml", "codex"),),
-        also_excluded=(Path("rules/coding-agents.rules"),),
-    )
-    return Plan(
-        tuple((*files, *native.raw)),
-        tuple((*trees, native.raw_tree)),
-        tuple(native_values),
-        tuple(native.patches),
-        tuple((*diagnostics, *native.diagnostics)),
-    )
+    servers = em.mcp_servers(sources)
+    if permissions:
+        _permission_profile(em, permissions, selected)
+        if permissions.tools.get("websearch") == "deny":
+            em.set("codex", ("web_search",), "disabled")
+    for server, fields in servers:
+        em.set_each(
+            "codex",
+            ("mcp_servers", server.id),
+            {**fields, **({} if server.enabled else {"enabled": False})},
+        )
+    _mcp_tool_values(em, servers)
+    if permissions:
+        _unwrap_hook(em, permissions)
+    return em.plan(also_excluded=(RULES_FILE,))

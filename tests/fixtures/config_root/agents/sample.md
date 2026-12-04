@@ -9,11 +9,6 @@ targets:
   claude:
     native:
       tools: Read
-  cursor:
-    native:
-      readonly: true
-    omit:
-      - effort
   opencode:
     native:
       permissions:

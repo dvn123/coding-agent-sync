@@ -1,69 +1,44 @@
 import fnmatch
-import functools
 import re
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any, Literal
 
-from pydantic import ConfigDict, field_validator
-
-from ..ir import applies_to, resolve
+from ..ir import applies_to
 from ..models import SyncContext
-from ..output.patches import (
-    PatchError,
-    display_pointer,
-    touches,
-)
-from ..output.plan import (
-    Diagnostic,
-    NativePatch,
-    NativeValue,
-    OwnedFile,
-    OwnedTree,
-    Plan,
-)
+from ..output.patches import PatchError, display_pointer, touches
+from ..output.plan import Diagnostic, NativePatch, NativeValue, OwnedTree, Plan
 from ..sources import (
     AgentTool,
     Decision,
     McpServerSource,
-    PermissionSource,
     PermissionTool,
     SkillSource,
     SourceBundle,
     StrictModel,
-    resolve_model_policy,
 )
+from .claude import unwrap_policy_file
 from .permissions import (
     UNWRAP_NAME,
-    bucket_entries,
-    bucket_patterns,
+    UNWRAP_REASONS,
+    UNWRAP_SOURCE,
     denied_paths,
     external_directory_rules,
-    fold_edit_write,
-    glob_variants,
     opencode_paths,
-    secret_name_variants,
     unwrap_binary,
-    unwrap_reasons_file,
-    wrapper_prefixes,
 )
 from .support import (
-    declared_trees,
-    frontmatter,
+    Emitter,
+    instructions,
     markdown,
-    mcp_servers,
     mcp_tool_decisions,
-    native_inputs,
-    one_of,
+    portable_skill,
     shared_skill,
-    skill_tree,
     with_skill_scripts,
 )
 
 
 class OpenCodeSkillNative(StrictModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
     name: str | None = None
     description: str | None = None
     license: str | None = None
@@ -72,8 +47,6 @@ class OpenCodeSkillNative(StrictModel):
 
 
 class OpenCodeCommandNative(StrictModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
     name: str | None = None
     description: str | None = None
     agent: str | None = None
@@ -85,7 +58,6 @@ class OpenCodeCommandNative(StrictModel):
 # (packages/schema/src/config/agent.ts); any other key sends the whole file
 # through OpenCode's v1 migration. `mode` is a closed set, and `color` is hex
 # only: the migration turns anything else into #aaaaaa.
-OPENCODE_AGENT_MODES = frozenset({"subagent", "primary", "all"})
 OPENCODE_HEX_COLOR = re.compile(r"#[0-9a-fA-F]{6}")
 # Claude's agent color names, so one portable color serves both targets.
 PORTABLE_COLORS = {
@@ -105,8 +77,6 @@ def _opencode_color(value: object) -> bool:
 
 
 class OpenCodeRule(StrictModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
     action: str
     resource: str = "*"
     effect: Literal["allow", "ask", "deny"]
@@ -123,14 +93,12 @@ OPENCODE_AGENT_TOOLS: dict[AgentTool, str] = {
 
 
 class OpenCodeAgentNative(StrictModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
     description: str | None = None
     # `provider/model`, optionally `#variant`.
     model: str | None = None
     # Provider request extras: sampling and `reasoningEffort` go in `body`.
     request: dict[str, Any] | None = None
-    mode: str | None = None
+    mode: Literal["subagent", "primary", "all"] | None = None
     hidden: bool | None = None
     color: str | None = None
     steps: int | None = None
@@ -138,73 +106,19 @@ class OpenCodeAgentNative(StrictModel):
     # Appended after the global rules, so an agent's rules win.
     permissions: list[OpenCodeRule] | None = None
 
-    @field_validator("mode")
-    @classmethod
-    def _validate_mode(cls, value: str | None) -> str | None:
-        return one_of("mode", value, OPENCODE_AGENT_MODES)
-
 
 def opencode_skill(
     skill: SkillSource, root: Path
 ) -> tuple[tuple[OwnedTree, ...], list[Diagnostic]]:
-    """The skill's tree below `root`, if its native block validates."""
-    resolved, diagnostics = resolve("opencode", [skill], OpenCodeSkillNative)
-    if not resolved:
-        return (), diagnostics
-    meta, issues = frontmatter(
-        skill.path,
-        {
-            "name": skill.name,
-            "description": skill.description,
-            **({"license": skill.license} if skill.license else {}),
-            **({"metadata": skill.metadata} if skill.metadata else {}),
-            **(
-                {"disable-model-invocation": True}
-                if skill.disable_model_invocation
-                else {}
-            ),
-        },
-        resolved[0].native,
-        resolved[0].raw,
-    )
-    return (skill_tree(skill, root, meta),), [*diagnostics, *issues]
+    return portable_skill("opencode", OpenCodeSkillNative, skill, root)
 
 
-# OpenCode matches a shell rule against a command's raw text. shell-unwrap's
-# bundled OpenCode plugin denies or asks for a command when the rules deny or
-# ask for it with its assignments, program path, or these wrappers peeled, so
-# guard copies behind them are dead; a declared wrapper outside this list keeps
-# its copies.
-UNWRAP_PLUGIN = Path(__file__).with_name("shell-unwrap") / "opencode.js"
+# OpenCode matches a shell rule against a command's raw text, so it misses a
+# wrapped, quoted, or looped command. Its shell rules therefore only ask, and
+# shell-unwrap's bundled plugin answers each ask with the decision of its
+# binary, one directory above it, under the rules beside that binary.
+UNWRAP_PLUGIN = UNWRAP_SOURCE / "dist/opencode/shell-unwrap.js"
 UNWRAP_PLUGIN_NAME = "shell-unwrap.js"
-UNWRAP_PEELED = frozenset(
-    prefix
-    for wrapper in (
-        "builtin",
-        "command",
-        "doas",
-        "env",
-        "exec",
-        "nice",
-        "nocorrect",
-        "noglob",
-        "nohup",
-        "stdbuf",
-        "sudo",
-        "time",
-        "timeout",
-        "xargs",
-    )
-    for prefix in wrapper_prefixes(wrapper)
-)
-
-
-def shell_entries(permissions: PermissionSource) -> Iterator[tuple[str, str, str]]:
-    return bucket_entries(
-        permissions,
-        functools.partial(glob_variants, optional_trailing=True),
-        UNWRAP_PEELED,
-    )
 
 
 def _opencode_server(fields: dict[str, Any]) -> dict[str, Any]:
@@ -231,7 +145,6 @@ def _permissions(
     ]
     if not (permissions := sources.permissions):
         return (NativeValue("opencode", config, ("permissions",), mcp),) if mcp else ()
-    buckets = bucket_patterns(shell_entries(permissions))
     denied = [
         variant
         for path in denied_paths(permissions)
@@ -246,11 +159,8 @@ def _permissions(
         )
 
     # OpenCode applies the last matching rule, so each action's catch-all
-    # precedes its narrower rules, and every guard follows every allow.
-    add("shell", permissions.unsandboxed, ["*"])
-    for bucket in ("allow", "ask", "deny"):
-        add("shell", bucket, buckets[bucket])
-    add("shell", "deny", secret_name_variants(permissions.secret_names))
+    # precedes its narrower rules. The plugin decides every shell command.
+    add("shell", "ask", ["*"])
     # `edit` also gates OpenCode's write and patch tools.
     for tool in ("read", "edit"):
         if decision := tools.get(tool):
@@ -274,115 +184,76 @@ def _permissions(
     return (NativeValue("opencode", config, ("permissions",), rules + mcp),)
 
 
-def _validate_patches(patches: list[NativePatch]) -> None:
-    for patch in patches:
-        for operation in patch.operations:
-            # OpenCode applies the V1 `/permission` map ahead of the native
-            # list, so no patch may write it. Contributions append after every
-            # generated rule; command policy has one writer, so none of them
-            # may be a shell rule.
-            if touches(operation.pointer, ("permission",)):
-                pointer = display_pointer(operation.pointer)
-                raise PatchError(
-                    f"opencode patch cannot touch {pointer}; use /permissions"
-                )
-            elif touches(operation.pointer, ("permissions",)) and not (
-                operation.kind == "extend"
-                and operation.pointer == ("permissions",)
-                and all(
-                    not fnmatch.fnmatchcase("shell", rule.get("action", ""))
-                    for rule in operation.value
-                )
-            ):
-                raise PatchError(
-                    "opencode patch may only extend /permissions, and never "
-                    "with shell rules"
-                )
+def _validate_patch(patch: NativePatch) -> None:
+    for operation in patch.operations:
+        # OpenCode applies the V1 `/permission` map ahead of the native list,
+        # so no patch may write it. Contributions append after every generated
+        # rule; command policy has one writer, so none of them may be a shell
+        # rule.
+        if touches(operation.pointer, ("permission",)):
+            pointer = display_pointer(operation.pointer)
+            raise PatchError(f"opencode patch cannot touch {pointer}; use /permissions")
+        elif touches(operation.pointer, ("permissions",)) and not (
+            operation.kind == "extend"
+            and operation.pointer == ("permissions",)
+            and all(
+                not fnmatch.fnmatchcase("shell", rule.get("action", ""))
+                for rule in operation.value
+            )
+        ):
+            raise PatchError(
+                "opencode patch may only extend /permissions, and never "
+                "with shell rules"
+            )
 
 
 def compile_opencode(ctx: SyncContext, sources: SourceBundle) -> Plan:
-    root = ctx.opencode
+    em = Emitter(
+        ctx,
+        "opencode",
+        "OpenCode",
+        ctx.home / ".config" / "opencode",
+        {"rules": "file", "skills": "dir", "commands": "file", "agents": "file"},
+        {"opencode": ("opencode.json", "opencode")},
+    )
+    root = em.root
     sources = with_skill_scripts(sources, "opencode", root, ctx.home)
-    config = root / "opencode.json"
-    files: list[OwnedFile] = []
-    trees = declared_trees(
-        root,
-        (
-            ("rules", "file"),
-            ("skills", "dir"),
-            ("commands", "file"),
-            ("agents", "file"),
-        ),
-    )
-    diagnostics: list[Diagnostic] = []
-    globals_, issues = resolve("opencode", sources.globals[:1])
-    diagnostics.extend(issues)
-    rules_, issues = resolve("opencode", sources.rules)
-    diagnostics.extend(issues)
-    files.extend(
-        OwnedFile(
-            root / "AGENTS.md", (global_.source.body.rstrip() + "\n").encode(), root
-        )
-        for global_ in globals_
-    )
-    files.extend(
-        OwnedFile(
-            root / "rules" / f"{rule.source.stem}.md",
-            (rule.source.body.rstrip() + "\n").encode(),
-            root / "rules",
-        )
-        for rule in rules_
-    )
+    globals_ = em.resolve(sources.globals[:1])
+    rules_ = em.resolve(sources.rules)
+    for item in globals_:
+        em.file("AGENTS.md", instructions(item.source))
+    for item in rules_:
+        em.file(f"rules/{item.source.stem}.md", instructions(item.source))
     for skill in sources.skills:
         if applies_to(skill, "opencode") and not shared_skill(skill):
             tree, issues = opencode_skill(skill, root / "skills")
-            diagnostics.extend(issues)
-            trees.extend(tree)
-    commands, issues = resolve("opencode", sources.commands, OpenCodeCommandNative)
-    diagnostics.extend(issues)
-    for resolved in commands:
-        command = resolved.source
-        command_meta: dict[str, Any] = {"description": command.description}
+            em.diagnostics += issues
+            em.trees += tree
+    for item in em.resolve(sources.commands, OpenCodeCommandNative):
+        command = item.source
+        canonical: dict[str, Any] = {"description": command.description}
         if command.execution.agent:
-            command_meta["agent"] = command.execution.agent
+            canonical["agent"] = command.execution.agent
         if command.execution.subtask:
-            command_meta["subagent"] = True
-        meta, issues = frontmatter(
-            command.path, command_meta, resolved.native, resolved.raw
-        )
-        diagnostics.extend(issues)
-        files.append(
-            OwnedFile(
-                root / "commands" / command.path.name,
-                markdown(meta, command.body),
-                root / "commands",
-            )
-        )
-    agents, issues = resolve("opencode", sources.agents, OpenCodeAgentNative)
-    diagnostics.extend(issues)
-    for resolved in agents:
-        agent, native = resolved.source, resolved.native
-        policy = resolve_model_policy(sources, agent, "opencode")
+            canonical["subagent"] = True
+        meta = em.meta(command.path, canonical, item.native, item.raw)
+        em.file(f"commands/{command.path.name}", markdown(meta, command.body))
+    for item in em.resolve(sources.agents, OpenCodeAgentNative):
+        agent, native = item.source, item.native
         effort = agent.effort
+        native_body = (item.block.native.get("request") or {}).get("body") or {}
+        policy = em.model_policy(
+            sources,
+            item,
+            ("model",),
+            effort=None,
+            also=(
+                ("request.body.reasoningEffort",)
+                if "reasoningEffort" in native_body or agent.effort
+                else ()
+            ),
+        )
         if policy is not None:
-            native_body = (resolved.block.native.get("request") or {}).get("body") or {}
-            conflicts = {
-                *({"model"} & (set(resolved.block.native) | set(resolved.raw))),
-                *(
-                    {"request.body.reasoningEffort"}
-                    if "reasoningEffort" in native_body or agent.effort
-                    else set()
-                ),
-            }
-            if conflicts:
-                diagnostics.append(
-                    Diagnostic(
-                        "error",
-                        "model policy owns OpenCode fields: "
-                        + ", ".join(sorted(conflicts)),
-                        agent.path,
-                    )
-                )
             native = native.model_copy(update={"model": policy.model})
             effort = policy.effort
         if agent.deny:
@@ -393,11 +264,10 @@ def compile_opencode(ctx: SyncContext, sources: SourceBundle) -> Plan:
             native = native.model_copy(
                 update={"permissions": [*denied, *(native.permissions or [])]}
             )
-        agent_meta: dict[str, Any] = {"description": agent.description}
+        canonical = {"description": agent.description}
         if agent.color:
-            agent_meta["color"] = PORTABLE_COLORS.get(agent.color, agent.color)
-        meta, issues = frontmatter(agent.path, agent_meta, native, resolved.raw)
-        diagnostics.extend(issues)
+            canonical["color"] = PORTABLE_COLORS.get(agent.color, agent.color)
+        meta = em.meta(agent.path, canonical, native, item.raw)
         # The provider receives `request.body`, where OpenCode's own v1
         # migration also puts a top-level `reasoningEffort`.
         if effort:
@@ -407,68 +277,33 @@ def compile_opencode(ctx: SyncContext, sources: SourceBundle) -> Plan:
         # Checked after the merge because a portable `color` reaches this
         # frontmatter too, and only a native override replaces it.
         if (color := meta.get("color")) is not None and not _opencode_color(color):
-            diagnostics.append(
-                Diagnostic(
-                    "error",
-                    f"agent color {color!r} is not an OpenCode color; use "
-                    f"#RRGGBB or one of {sorted(PORTABLE_COLORS)}",
-                    agent.path,
-                )
+            em.error(
+                f"agent color {color!r} is not an OpenCode color; use "
+                f"#RRGGBB or one of {sorted(PORTABLE_COLORS)}",
+                agent.path,
             )
-        files.append(
-            OwnedFile(
-                root / "agents" / agent.path.name,
-                markdown(meta, agent.body),
-                root / "agents",
-            )
-        )
-    folded = fold_edit_write(
-        sources.permissions.tools if sources.permissions else {}, "OpenCode"
-    )
-    if permissions := sources.permissions:
-        _, issues = resolve("opencode", [permissions])
-        diagnostics.extend(issues)
-        if note := folded[1]:
-            diagnostics.append(Diagnostic("warning", note, permissions.paths[0]))
-        files.append(
-            OwnedFile(
-                root / "plugins" / UNWRAP_PLUGIN_NAME, UNWRAP_PLUGIN.read_bytes(), root
-            )
-        )
-        # The plugin asks the binary, one directory above it, for its reviews.
-        files.append(unwrap_binary(root / UNWRAP_NAME, root))
-        files.extend(unwrap_reasons_file(root, permissions, shell_entries))
-    rules_glob = f"~/{(root / 'rules').relative_to(ctx.home).as_posix()}/*.md"
-    servers, issues = mcp_servers(sources, "opencode")
-    diagnostics.extend(issues)
-    native_values = (
-        *_permissions(sources, config, folded[0], servers),
-        *(
-            NativeValue("opencode", config, ("mcp", "servers", server.id, key), value)
-            for server, fields in servers
-            for key, value in {
+        em.file(f"agents/{agent.path.name}", markdown(meta, agent.body))
+    tools = em.folded_tools(permissions := sources.permissions)
+    if permissions:
+        em.file(f"plugins/{UNWRAP_PLUGIN_NAME}", UNWRAP_PLUGIN.read_bytes())
+        em.files += [
+            unwrap_binary(root / UNWRAP_NAME, root),
+            unwrap_policy_file(root / UNWRAP_REASONS, root, sources, tools),
+        ]
+    servers = em.mcp_servers(sources)
+    em.values += _permissions(sources, root / "opencode.json", tools, servers)
+    for server, fields in servers:
+        em.set_each(
+            "opencode",
+            ("mcp", "servers", server.id),
+            {
                 **_opencode_server(fields),
                 # `enabled` is the legacy `mcp/<id>` key; `mcp/servers` ignores it.
                 **({} if server.enabled else {"disabled": True}),
-            }.items()
-        ),
-        *(
-            (NativeValue("opencode", config, ("instructions",), [rules_glob]),)
-            if rules_
-            else ()
-        ),
-    )
-    native = native_inputs(
-        config_root=ctx.config_root,
-        target="opencode",
-        root=root,
-        surfaces=(("opencode", config, "opencode"),),
-    )
-    _validate_patches(native.patches)
-    return Plan(
-        tuple((*files, *native.raw)),
-        tuple((*trees, native.raw_tree)),
-        native_values,
-        tuple(native.patches),
-        tuple((*diagnostics, *native.diagnostics)),
-    )
+            },
+        )
+    if rules_:
+        rules_glob = f"~/{(root / 'rules').relative_to(ctx.home).as_posix()}/*.md"
+        em.set("opencode", ("instructions",), [rules_glob])
+    _validate_patch(em.patches["opencode"])
+    return em.plan()

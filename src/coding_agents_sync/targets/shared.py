@@ -8,7 +8,6 @@ from ..models import SyncContext
 from ..output.plan import Diagnostic, OwnedTree, Plan
 from ..sources import SkillSource, SourceBundle
 from .codex import codex_skill
-from .cursor import cursor_skill
 from .opencode import opencode_skill
 from .pi import pi_skill
 from .support import declared_trees, markdown, shared_skill, shared_skills_root
@@ -19,7 +18,6 @@ type SkillLowering = Callable[
 
 READERS: tuple[tuple[str, SkillLowering], ...] = (
     ("Codex", codex_skill),
-    ("Cursor", cursor_skill),
     ("OpenCode", opencode_skill),
     ("Pi", pi_skill),
 )

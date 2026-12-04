@@ -23,7 +23,7 @@ from .targets import (
     compile_antigravity,
     compile_claude,
     compile_codex,
-    compile_cursor,
+    compile_grok,
     compile_opencode,
     compile_pi,
     compile_shared_skills,
@@ -65,11 +65,11 @@ def run_sync(
         )
     plan = merge_plans(
         compile_claude(ctx, sources),
-        compile_cursor(ctx, sources),
         compile_opencode(ctx, sources),
         compile_codex(ctx, sources),
         compile_pi(ctx, sources),
         compile_antigravity(ctx, sources),
+        compile_grok(ctx),
         compile_shared_skills(ctx, sources),
         Plan((), (), (), (), tuple(audit_sources(sources))),
     )

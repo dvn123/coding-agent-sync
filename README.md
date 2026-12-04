@@ -2,8 +2,9 @@
 
 Coding Agents Sync is an installable Python CLI that compiles one external
 Markdown and YAML configuration tree into user-level configuration for Claude
-Code, ChatGPT Desktop / Codex, Cursor, OpenCode, Pi, and Antigravity. It preserves target-native fields, writes
-only declared outputs, and refuses to replace modified managed content.
+Code, ChatGPT Desktop / Codex, OpenCode, Pi, and Antigravity. It preserves
+target-native fields, writes only declared outputs, and refuses to replace
+modified managed content.
 
 This repository contains the compiler, target knowledge, documentation, and
 tests. It intentionally contains no user configuration or machine
@@ -30,8 +31,8 @@ Every run refuses a source that holds a bidirectional-control or invisible tag
 character, and warns about other hidden characters and about a skill link to a
 file the skill does not ship.
 `coding-agents-check` runs this repository's development validation suite. Live
-probes of installed agents, the permission audit, and the Cursor Desktop probe
-live in the separate `coding-agent-capabilities` project.
+probes of installed agents and the permission audit live in the separate
+`coding-agent-capabilities` project.
 
 ## Configuration
 
@@ -96,8 +97,8 @@ A source's directory gives its kind and its file name gives its name, so a
 source carries no schema, kind, or id header. A source shares only portable
 intent. Each source may instead use a strict typed native block, or an
 explicitly unvalidated raw native block, under
-`targets.<claude|cursor|codex|opencode|pi|antigravity>`. A lossy portable projection requires
-listing the field in `targets.<target>.omit`. Raw target files live under
+`targets.<claude|codex|opencode|pi|antigravity>`. A lossy portable projection
+requires listing the field in `targets.<target>.omit`. Raw target files live under
 `target-config/<target>/raw/` and remain visibly unvalidated.
 
 Files under `patches.local/` and `mcp.local/` must have mode `0600`. The CLI consumes plain
@@ -121,7 +122,9 @@ the OpenCode `instructions` glob, Codex writable roots) owns only its own
 entries: entries a tool or person adds are kept ahead of the generated ones,
 and patch `extend` entries are owned with them. Any other generated value is
 owned whole by semantic hash, and an existing value that differs is refused
-rather than overwritten. Unnamed native fields remain tool-owned.
+rather than overwritten. Unnamed native fields remain tool-owned. A manifest
+may still hold `cursor*` entries; the compiler ignores them and leaves those
+files alone.
 
 Generated targets remain rooted below `home`:
 
@@ -129,7 +132,6 @@ Generated targets remain rooted below `home`:
 .claude/
 .claude.json
 .codex/
-.cursor/
 .config/opencode/
 .pi/agent/
 .gemini/config/
@@ -145,11 +147,18 @@ carries the command policy. The file, web, and MCP rules and the
 agent mode go to the CLI's `.gemini/antigravity-cli/settings.json`; see
 [the Antigravity target reference](docs/targets/antigravity.md).
 
+Grok Build (the `grok` CLI) reads the Claude target's files itself. The
+compiler only turns off its reading of `~/.cursor`, in `.grok/config.toml`; see
+[the Grok reference](docs/targets/grok.md).
+
 ## Development
 
 The project requires Python 3.14 and uses uv. Emitting permissions builds
-shell-unwrap's hook from the Go source vendored in `targets/shell-unwrap/`, so
-a sync that emits them and the tests need Go 1.26 or later; the build runs offline and is cached by source and Go version:
+shell-unwrap's hook from a checkout of <https://github.com/dvn123/shell-unwrap>
+beside this repository (or at `SHELL_UNWRAP_SOURCE`), so a sync that emits them
+and the tests need that checkout and Go 1.26 or later. Go fetches the two
+modules `go.sum` pins on the first build; the binary is cached by source and
+Go version:
 
 ```sh
 uv sync --locked

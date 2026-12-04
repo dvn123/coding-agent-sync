@@ -8,15 +8,15 @@ against that version:
 
 | Package | Carries |
 | --- | --- |
-| `@gotgenes/pi-permission-system@42.0.0` | command, tool, directory, secret, and MCP decisions; agent `deny` |
-| `@gotgenes/pi-subagents@25.0.5` | named agents |
+| `@gotgenes/pi-permission-system@46.1.0` | tool, directory, secret-path, and MCP decisions; agent `deny` |
+| `@gotgenes/pi-subagents@26.0.2` | named agents |
 
 ## Generated surfaces
 
 | Source | Output |
 | --- | --- |
 | Global and rules | `<home>/.pi/agent/AGENTS.md`, the global body followed by each rule |
-| Skill | `<home>/.agents/skills/<directory>/`, shared with Codex, Cursor, and OpenCode; `<home>/.pi/agent/skills/<directory>/` when `only` leaves out a shared reader |
+| Skill | `<home>/.agents/skills/<directory>/`, shared with Codex and OpenCode; `<home>/.pi/agent/skills/<directory>/` when `only` leaves out a shared reader |
 | Command | `<home>/.pi/agent/prompts/<source-file>.md`, a prompt template |
 | Agent | `<home>/.pi/agent/agents/<source-file>.md` |
 | MCP server | owned `mcpServers/<id>` fields in `<home>/.pi/agent/mcp.json` |
@@ -65,40 +65,37 @@ most restrictive decision across surfaces wins:
 | Surface | Contents |
 | --- | --- |
 | `*` | `allow`, Pi's own default, for every tool no portable field decides |
-| `bash` | `*` with the policy's `unmatched`, then allows, asks, and denies, each deny's `reason` attached, then secret-name denies |
+| `bash` | always `{"*": "allow"}`; shell-unwrap's extension decides every `bash` call |
 | `read`, `grep`, `find`, `ls` | the portable `read` decision |
 | `edit`, `write` | the portable `edit` and `write` decisions, each on its own gate; with `workspace.edit_ask`, a map of that decision as `*` and an ask for each directory's `/*` |
 | `path` | `*: allow`, then every secret path and denied workspace directory as a deny; it gates every file tool and every path a command names |
 | `external_directory` | `*` with `workspace.unmatched`, then each workspace root and its `/*` |
 | `mcp` | `<server>:<tool>` with each MCP tool decision |
 
-The permission system matches each command of a chain, and commands nested in
-substitutions and subshells, against `bash`. It strips leading assignments
-before matching, so guards get no assignment copies. It decides a command
-behind `time`, `timeout`, `nice`, `stdbuf`, or `setsid` with literal, known
-options as the command it runs, and raises one behind `env`, `xargs`, `nohup`,
-`sudo`, `doas`, `flock`, `parallel`, or `watch`, or inside an inline shell
-payload (`bash -c`, `eval`), to at least `ask`, so asks get no copies behind
-those wrappers. It does not know `command`, `builtin`, or `exec`, so an ask
-keeps its copies behind a declared one. It does not strip a program path:
-`/usr/bin/git push` misses a `git push` ask. A `?` is a one-character
-wildcard there; portable tokens never hold one.
+Shell commands are not the permission system's to decide: its `bash` map allows
+every call, because it matches a command's text and misses a wrapped, quoted,
+or looped command. shell-unwrap's extension decides every `bash` call. It lands
+in `extensions/shell-unwrap/`, where Pi discovers its `index.js`, beside the
+binary and a `shell-unwrap.json` that holds Claude's whole permission set, the
+deny reasons, and the policy (`claude.unwrap_policy_file`). The extension, the
+binary, and the rules are installed whenever permissions exist. On each `bash`
+call the extension asks the binary's `judge` and acts on the answer:
 
-shell-unwrap's extension carries the denies through every spelling, so a deny
-gets no wrapper copy. It lands in `extensions/shell-unwrap/`, where Pi
-discovers its `index.js`, beside the hook binary and a `shell-unwrap.json`
-that holds every deny as a Claude `Bash(...)` pattern. On each `bash` call it
-runs the binary's Codex host and blocks the call with the deny's reason when
-any peeled spelling of a command inside it is denied (a command behind any
-wrapper or a program path, a bundled or joined flag, or a command in a
-substitution), or when a deny matches every value zsh may run a command with
-(`for f in --force; do git push $f; done`). It blocks when the hook cannot
-run, so the guards fail closed. It never asks; the permission system's own ask would
-repeat its prompt.
+| Decision | Result |
+| --- | --- |
+| allow | the command runs |
+| deny | the call is blocked with the rule's reason |
+| ask | the user chooses "Yes", "Yes, for this session", or "No"; a session approval covers that exact command |
+
+Without a UI, an ask blocks. The extension blocks the call when the binary
+cannot run, so the guards fail closed. If the extension itself fails to load,
+Pi's `bash` is not gated, since the permission system allows it; the other
+surfaces (tools, paths, directories, MCP) are unaffected. An agent's `shell`
+deny still lowers to `bash: deny` in its own `permission:` map.
 
 Without a permission source, an MCP tool decision or an agent `deny` still
 installs the permission system, with `*: allow` and `bash: {"*": "allow"}`,
-because a config the extension cannot find asks for everything. The system
+because a config the permission system cannot find asks for everything. The system
 auto-allows reads below Pi's own directories only, so the compiler adds
 `~/.agents/skills` to `piInfrastructureReadPaths` when it writes shared skills.
 Pi has no built-in web tool, so a `webfetch` or `websearch` decision other than

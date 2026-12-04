@@ -42,12 +42,14 @@ def test_xdg_default_discovery_check_and_idempotence(
     assert drift.exit_code == 1
     assert "drift " in drift.output
     assert snapshot(config_root) == before
-    assert not home.exists()
+    # Not `home` itself: Go 1.27 keeps telemetry counters under the home it runs with.
+    targets = (".claude", ".codex", ".grok", ".pi", ".gemini", ".config/opencode")
+    assert not any((home / target).exists() for target in targets)
 
     assert runner.invoke(main).exit_code == 0
     assert (home / ".claude/CLAUDE.md").is_file()
     assert (home / ".codex/AGENTS.md").is_file()
-    assert (home / ".cursor/rules/coding-agents-global.mdc").is_file()
+    assert (home / ".grok/config.toml").is_file()
     assert (home / ".config/opencode/AGENTS.md").is_file()
     assert (config_root / ".coding-agents-native.json").is_file()
     assert not (home / ".config/coding-agents").exists()
@@ -92,6 +94,27 @@ def test_explicit_roots(monkeypatch, set_home, tmp_path: Path) -> None:
     assert not (tmp_path / "ignored-xdg").exists()
     assert "--config-root" in runner.invoke(main, ["--help"]).output
     assert "--base" not in runner.invoke(main, ["--help"]).output
+
+
+def test_a_manifest_entry_of_the_removed_cursor_target_is_dropped(
+    tmp_path: Path,
+) -> None:
+    config_root = copy_config_root(tmp_path / "config")
+    manifest = config_root / ".coding-agents-native.json"
+    retired = {
+        "target": "cursor-desktop",
+        "pointer": "/approvalMode",
+        "hash": "sha256:" + "0" * 64,
+    }
+    manifest.write_text(json.dumps({"entries": [retired]}))
+
+    result = CliRunner().invoke(
+        main, ["--config-root", str(config_root), "--home", str(tmp_path / "home")]
+    )
+
+    assert result.exit_code == 0, result.output
+    targets = {entry["target"] for entry in json.loads(manifest.read_text())["entries"]}
+    assert "grok" in targets and "cursor-desktop" not in targets
 
 
 def test_local_patch_mode_override_and_check_drift(tmp_path: Path) -> None:

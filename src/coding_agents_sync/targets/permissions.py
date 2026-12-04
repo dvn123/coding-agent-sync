@@ -10,8 +10,6 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-import yaml
-
 from ..output.plan import OwnedFile
 from ..sources import (
     WINDOWS_DRIVE,
@@ -28,33 +26,9 @@ def wrapper_prefixes(wrapper: str) -> tuple[str, str]:
     return (f"{wrapper} ", f"{wrapper} * ")
 
 
-# Claude strips an absolute program path and then peels these wrappers before
-# it matches a deny or ask rule, so copies behind them are dead. It peels
-# `xargs` only bare; shell-unwrap's hook peels it with its options too, and
-# asks when it cannot run, so `xargs` needs no copy either.
-CLAUDE_PEELED_WRAPPERS = (
-    "timeout",
-    "time",
-    "nice",
-    "nohup",
-    "stdbuf",
-    "command",
-    "noglob",
-    "builtin",
-    "env",
-    "sudo",
-    "xargs",
-)
-CLAUDE_PEELED_PREFIXES = frozenset(
-    prefix for wrapper in CLAUDE_PEELED_WRAPPERS for prefix in wrapper_prefixes(wrapper)
-)
 # A hole for any options between a program and its subcommand, which an ask or
 # deny matches whatever they are.
 ANY_OPTIONS = ("-",)
-# Wrappers that run their argument as given, so an allowed whole program is
-# allowed behind them too where the target cannot see through them itself.
-ALLOW_WRAPPERS = ("command", "xargs")
-INTERPRETER_COMMANDS = frozenset({"bash", "eval", "sh", "zsh"})
 # Claude's file permission checks only consult Edit rules, and an Edit rule
 # covers every file-editing tool, so `write` folds onto the same pattern as
 # `edit`. A `Write(**)` rule parses but never matches.
@@ -138,8 +112,6 @@ def glob_variants(
     rule: CommandPermission,
     options: Sequence[str] = (),
     prefix: str = "",
-    *,
-    optional_trailing: bool = False,
 ) -> tuple[str, ...]:
     heads = _glob_heads(rule, options, prefix)
     if rule.exact:
@@ -173,59 +145,7 @@ def glob_variants(
         dict.fromkeys(
             variant
             for stem in stems
-            for variant in (
-                (f"{stem} *",)
-                if optional_trailing or "*" not in stem
-                else (f"{stem} *", stem)
-            )
-        )
-    )
-
-
-def cursor_shell_variants(
-    rule: CommandPermission, options: Sequence[str] = ()
-) -> tuple[str, ...]:
-    if rule.text:
-        return ()
-    program = rule.command
-    if rule.subcommand:
-        heads: tuple[tuple[str, ...], ...] = (
-            rule.subcommand,
-            *((option, *rule.subcommand) for option in options),
-            *((option, "*", *rule.subcommand) for option in options),
-        )
-    elif rule.exact:
-        # An empty head renders as `prog:`, the exact-bare form: the program
-        # with no arguments, pinned by the bare-exact live scenarios.
-        heads = ((),)
-    elif not rule.tail:
-        return (rule.command,)
-    else:
-        heads = ((),)
-    prefixes = heads
-    if rule.tail:
-        prefixes = tuple(
-            variant
-            for head in heads
-            for sequence in sorted(rule.tail)
-            for variant in ((*head, *sequence), (*head, "*", *sequence))
-        )
-    rendered = tuple(dict.fromkeys(" ".join(prefix) for prefix in prefixes))
-    if rule.exact:
-        return tuple(f"{program}:{prefix}" for prefix in rendered)
-    # Cursor matches a plain entry as the whole command or a prefix of it at a
-    # word boundary, so one `prog sub` covers the bare command and any
-    # arguments. A hole needs the `prog:args` glob form, bare and with a
-    # trailing `*`, because that `*` is not optional.
-    return tuple(
-        dict.fromkeys(
-            variant
-            for prefix in rendered
-            for variant in (
-                (f"{program}:{prefix}", f"{program}:{prefix} *")
-                if "*" in prefix
-                else (f"{program} {prefix}",)
-            )
+            for variant in ((f"{stem} *",) if "*" not in stem else (f"{stem} *", stem))
         )
     )
 
@@ -309,17 +229,10 @@ def secret_name_variants(names: Iterable[str]) -> tuple[str, ...]:
     return tuple(f"*{name}*" for name in names)
 
 
-def whole_program(rule: CommandPermission) -> bool:
-    """Whether the rule takes its program with any arguments."""
-    return not (rule.subcommand or rule.tail or rule.text or rule.exact)
-
-
 def bucket_entries(
     permissions: PermissionSource,
     lower: Callable[[CommandPermission, Sequence[str], str], Sequence[str]],
     peeled: frozenset[str] = frozenset(),
-    *,
-    wrapped_allows: bool = False,
 ) -> Iterator[tuple[str, str, str]]:
     """Lower each bucket as `(bucket, origin, pattern)`.
 
@@ -329,9 +242,7 @@ def bucket_entries(
     wrapper prefixes it strips before it matches an ask or deny. An allow
     carries over only its command's
     option vocabulary and gets no wrapper form, since a blanket `env *` would
-    allow any payload the wrapper carries. With `wrapped_allows`, an allowed
-    whole program also lands behind `command` and `xargs`, which run it as
-    given, unless the target peels that wrapper itself.
+    allow any payload the wrapper carries.
     """
     commands = permissions.commands
     wrapped = [
@@ -359,17 +270,6 @@ def bucket_entries(
                         yield from (
                             (bucket, origin, pattern)
                             for pattern in lower(rule, options, prefix)
-                        )
-            elif (
-                wrapped_allows
-                and whole_program(rule)
-                and rule.command not in INTERPRETER_COMMANDS
-            ):
-                for wrapper in ALLOW_WRAPPERS:
-                    if f"{wrapper} " not in peeled:
-                        yield from (
-                            (bucket, wrapper, pattern)
-                            for pattern in lower(rule, (), f"{wrapper} ")
                         )
 
 
@@ -423,7 +323,8 @@ def unwrap_reasons_file(
     permissions: PermissionSource,
     entries: Callable[[PermissionSource], Iterable[tuple[str, str, str]]],
 ) -> list[OwnedFile]:
-    """The reasons and policy file, or nothing when there is neither."""
+    """The reasons and policy file of Claude's hook, which reads its rules
+    from Claude's settings, or nothing when there is neither."""
     extras = {
         "reasons": deny_reasons(permissions, entries),
         "policy": unwrap_policy(permissions),
@@ -434,45 +335,24 @@ def unwrap_reasons_file(
     return [OwnedFile(root / UNWRAP_REASONS, text.encode(), root)]
 
 
-# shell-unwrap's hook: one Go binary, the Claude, Codex, and Cursor hooks by
-# host argument, which Pi's extension runs as its Codex host and OpenCode's
-# plugin asks for its reviews. Its source and dependencies are vendored beside
-# this module, so it is reviewable and builds offline; it is built once per
-# source and Go version, and cached.
-UNWRAP_SOURCE = Path(__file__).with_name("shell-unwrap")
+# shell-unwrap's hook: one Go binary, the Antigravity, Claude, and Codex hooks
+# by host argument, which Pi's extension and OpenCode's plugin ask to judge
+# every command. It is built from a checkout of shell-unwrap,
+# beside this repository's checkout unless SHELL_UNWRAP_SOURCE names another,
+# once per source and Go version, and cached.
+UNWRAP_SOURCE = Path(
+    os.environ.get("SHELL_UNWRAP_SOURCE") or Path(__file__).parents[4] / "shell-unwrap"
+)
 UNWRAP_NAME = "shell-unwrap.exe" if os.name == "nt" else "shell-unwrap"
 UNWRAP_HOOK_PATH = Path("hooks") / UNWRAP_NAME
 UNWRAP_TIMEOUT_SECONDS = 10
 
 
-@functools.cache
-def unwrap_peeled_prefixes() -> frozenset[str]:
-    """The prefixes of every wrapper shell-unwrap's hook sees through: its
-    grammar names the command the program, or one of its subcommands, runs, or
-    the scripts it runs. The hook peels those for its guards whatever the
-    policy, and judges a policy wrapper's scripts, so guard copies behind them
-    are dead where the hook runs and asks when it cannot."""
-    grammar = yaml.safe_load(
-        (UNWRAP_SOURCE / "internal/unwrap/programs.yaml").read_text()
-    )
-
-    def sees_through(program: Mapping[str, Any]) -> bool:
-        return "runs" in program or program.get("operands") == "script"
-
-    return frozenset(
-        prefix
-        for name, program in grammar.items()
-        if sees_through(program)
-        or any(map(sees_through, program.get("subcommands", {}).values()))
-        for prefix in wrapper_prefixes(name)
-    )
-
-
 # Claude Code and Codex send hook input as compact JSON, and a quote inside a
 # string value is escaped, so only the field itself matches.
 UNWRAP_BYPASS = '"permission_mode":"bypassPermissions"'
-# Files beside the Go source that the binary is not built from.
-UNWRAP_SHIMS = frozenset({"opencode.js", "pi.js"})
+# What the binary is built from; go.sum pins the modules Go fetches for it.
+UNWRAP_BUILD_INPUTS = ("go.mod", "go.sum", "cmd", "internal")
 
 
 class UnwrapBuildError(RuntimeError):
@@ -480,7 +360,12 @@ class UnwrapBuildError(RuntimeError):
 
 
 def _go(*args: str) -> subprocess.CompletedProcess[str]:
-    env = {**os.environ, "CGO_ENABLED": "0", "GOFLAGS": "-mod=vendor", "GOPROXY": "off"}
+    if not UNWRAP_SOURCE.is_dir():
+        raise UnwrapBuildError(
+            f"no shell-unwrap checkout at {UNWRAP_SOURCE}; clone it there or "
+            "set SHELL_UNWRAP_SOURCE"
+        )
+    env = {**os.environ, "CGO_ENABLED": "0", "GOFLAGS": "-mod=readonly"}
     try:
         return subprocess.run(
             ["go", *args],
@@ -502,13 +387,14 @@ def _go(*args: str) -> subprocess.CompletedProcess[str]:
 
 @functools.cache
 def unwrap_binary_path() -> Path:
-    """The shell-unwrap binary for this machine, built from the vendored source
-    once per source and Go version."""
+    """The shell-unwrap binary for this machine, built from the checkout once
+    per source and Go version."""
     digest = hashlib.sha256(_go("env", "GOVERSION").stdout.encode())
-    for path in sorted(UNWRAP_SOURCE.rglob("*")):
-        relative = path.relative_to(UNWRAP_SOURCE)
-        if path.is_file() and relative.as_posix() not in UNWRAP_SHIMS:
-            digest.update(relative.as_posix().encode() + b"\0" + path.read_bytes())
+    inputs = (UNWRAP_SOURCE / name for name in UNWRAP_BUILD_INPUTS)
+    for path in sorted(p for root in inputs for p in (root, *root.rglob("*"))):
+        if path.is_file():
+            relative = path.relative_to(UNWRAP_SOURCE).as_posix()
+            digest.update(relative.encode() + b"\0" + path.read_bytes())
     cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
     binary = (
         cache
@@ -530,6 +416,21 @@ def unwrap_binary_path() -> Path:
         )
         building.replace(binary)
     return binary
+
+
+@functools.cache
+def unwrap_peeled_prefixes() -> frozenset[str]:
+    """The prefixes of every wrapper shell-unwrap says it sees through. Its
+    hook and its OpenCode plugin peel those for their guards whatever the
+    policy, so a guard copy behind one is dead."""
+    listed = subprocess.run(
+        [unwrap_binary_path(), "wrappers"], capture_output=True, text=True, check=True
+    )
+    return frozenset(
+        prefix
+        for wrapper in json.loads(listed.stdout)
+        for prefix in wrapper_prefixes(wrapper)
+    )
 
 
 def unwrap_binary(script: Path, manifest_root: Path) -> OwnedFile:
@@ -564,6 +465,30 @@ def unwrap_command(
         f'input=$(cat); printf %s "$input" | {run}'
         f" || case $input in *{bypass}*) ;; *) {printed} ;; esac"
     )
+
+
+def unwrap_unavailable(decision: str) -> dict[str, Any]:
+    """What a PreToolUse hook prints when shell-unwrap cannot run."""
+    return {
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": decision,
+            "permissionDecisionReason": (
+                "shell-unwrap could not run, so its guards were not checked"
+            ),
+        }
+    }
+
+
+def pre_tool_hook(matcher: str, command: str) -> dict[str, Any]:
+    """A PreToolUse command hook in the shape Claude, Codex, and Antigravity
+    share."""
+    return {
+        "matcher": matcher,
+        "hooks": [
+            {"type": "command", "command": command, "timeout": UNWRAP_TIMEOUT_SECONDS}
+        ],
+    }
 
 
 def unwrap_rules_file(

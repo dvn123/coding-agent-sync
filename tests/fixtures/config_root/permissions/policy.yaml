@@ -25,11 +25,6 @@ targets:
     omit:
       - tools
       - workspace.ask
-  cursor:
-    omit:
-      - tools
-      - workspace
-      - secret_names
   pi:
     omit:
       - tools

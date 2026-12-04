@@ -119,6 +119,11 @@ type Ownership = str | OwnedItems | PatchedValue
 PATCH_WRITES = frozenset({"set", "replace"})
 
 HASH = re.compile(r"sha256:[0-9a-f]{64}")
+# Native targets of the removed Cursor target, which an existing manifest may
+# still record.
+RETIRED_TARGETS = frozenset(
+    {"cursor", "cursor-cli", "cursor-desktop", "cursor-hooks", "cursor-mcp"}
+)
 
 
 def _load_manifest(
@@ -132,6 +137,9 @@ def _load_manifest(
             raise ValueError
         result: dict[tuple[str, Pointer], Ownership] = {}
         for entry in parsed["entries"]:
+            # A retired target's files are no longer the compiler's.
+            if entry["target"] in RETIRED_TARGETS:
+                continue
             fields = set(entry) - {"target", "pointer"}
             if (
                 entry["target"] not in targets
@@ -182,17 +190,14 @@ def _validate_candidate(
 ) -> None:
     for operation in patch.operations:
         present, value = get_value(document, operation.pointer)
-        if operation.kind != "delete" and not present:
-            raise NativeConfigError(
-                f"native patch failed at {surface.path} "
-                f"{display_pointer(operation.pointer)}"
+        if (
+            (operation.kind != "delete" and not present)
+            or (
+                operation.kind in {"replace", "overlay"}
+                and not isinstance(value, Mapping)
             )
-        if operation.kind in {"replace", "overlay"} and not isinstance(value, Mapping):
-            raise NativeConfigError(
-                f"native patch failed at {surface.path} "
-                f"{display_pointer(operation.pointer)}"
-            )
-        if operation.kind == "extend" and not isinstance(value, list):
+            or (operation.kind == "extend" and not isinstance(value, list))
+        ):
             raise NativeConfigError(
                 f"native patch failed at {surface.path} "
                 f"{display_pointer(operation.pointer)}"
@@ -385,13 +390,7 @@ def prepare_plan_native(
         if changed:
             drift.add(surface.path)
         for pointer in generated:
-            present, current = get_value(document, pointer)
-            if not present:
-                raise NativeConfigError(
-                    f"generated native value missing at {surface.path} "
-                    f"{display_pointer(pointer)}"
-                )
-            current = _plain(current)
+            current = _plain(get_value(document, pointer)[1])
             owned[(surface.target, pointer)] = (
                 OwnedItems(
                     frozenset(semantic_hash(item) for item in current)

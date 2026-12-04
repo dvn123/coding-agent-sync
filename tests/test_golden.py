@@ -19,7 +19,7 @@ from coding_agents_sync.targets import permissions
 FIXTURE_ROOT = Path(__file__).parent / "fixtures/config_root"
 GOLDEN = Path(__file__).parent / "golden"
 HASH = re.compile(r"sha256:[0-9a-f]{64}")
-VENDORED = "<vendored shell-unwrap build>\n"
+PLACEHOLDER = "<vendored shell-unwrap build>\n"
 
 
 @pytest.fixture(autouse=True)
@@ -29,8 +29,10 @@ def placeholder_binary(
     """Install a placeholder for the shell-unwrap binary, whose bytes and so
     manifest hashes depend on the Go that builds it; `test_sync` installs the
     real one."""
+    # The real binary names the wrappers it sees through; ask it first.
+    permissions.unwrap_peeled_prefixes()
     binary = tmp_path_factory.mktemp("unwrap") / permissions.UNWRAP_NAME
-    binary.write_text(VENDORED)
+    binary.write_text(PLACEHOLDER)
     monkeypatch.setattr(permissions, "unwrap_binary_path", lambda: binary)
 
 
@@ -46,10 +48,10 @@ def compiled_tree(tmp_path: Path) -> dict[str, str]:
     outputs["config/.coding-agents-native.json"] = (
         config_root / ".coding-agents-native.json"
     )
-    # The vendored shell-unwrap bundles are copied byte for byte, which
+    # The shell-unwrap bundles are copied byte for byte, which
     # `test_sync` checks; the golden tree pins only where they land.
     texts = {
-        name: VENDORED
+        name: PLACEHOLDER
         if name.endswith(
             ("/shell-unwrap", "/shell-unwrap.js", "/shell-unwrap/index.js")
         )
@@ -99,7 +101,6 @@ def test_fixture_compiles_to_the_golden_tree(tmp_path: Path) -> None:
             "home/.codex/rules/.coding-agents-managed.json",
             "home/.codex/rules/coding-agents.rules",
             "home/.codex/skills/.coding-agents-managed.json",
-            "home/.coding-agents-managed.json",
             "home/.config/opencode/.coding-agents-managed.json",
             "home/.config/opencode/AGENTS.md",
             "home/.config/opencode/agents/.coding-agents-managed.json",
@@ -114,22 +115,6 @@ def test_fixture_compiles_to_the_golden_tree(tmp_path: Path) -> None:
             "home/.config/opencode/shell-unwrap",
             "home/.config/opencode/shell-unwrap.json",
             "home/.config/opencode/skills/.coding-agents-managed.json",
-            "home/.cursor/.coding-agents-managed.json",
-            "home/.cursor/agents/.coding-agents-managed.json",
-            "home/.cursor/agents/sample.md",
-            "home/.cursor/cli-config.json",
-            "home/.cursor/hooks.json",
-            "home/.cursor/hooks/shell-unwrap",
-            "home/.cursor/hooks/shell-unwrap.json",
-            "home/.cursor/mcp.json",
-            "home/.cursor/permissions.json",
-            "home/.cursor/rules/.coding-agents-managed.json",
-            "home/.cursor/rules/always.mdc",
-            "home/.cursor/rules/coding-agents-global.mdc",
-            "home/.cursor/rules/scoped.mdc",
-            "home/.cursor/settings.json",
-            "home/.cursor/skills/.coding-agents-managed.json",
-            "home/.cursorignore",
             "home/.gemini/antigravity-cli/settings.json",
             "home/.gemini/config/.coding-agents-managed.json",
             "home/.gemini/config/AGENTS.md",
@@ -145,6 +130,7 @@ def test_fixture_compiles_to_the_golden_tree(tmp_path: Path) -> None:
             "home/.gemini/config/skills/.coding-agents-managed.json",
             "home/.gemini/config/skills/sample/SKILL.md",
             "home/.gemini/config/skills/sample/asset.txt",
+            "home/.grok/config.toml",
             "home/.pi/agent/.coding-agents-managed.json",
             "home/.pi/agent/AGENTS.md",
             "home/.pi/agent/agents/.coding-agents-managed.json",

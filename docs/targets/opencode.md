@@ -10,11 +10,11 @@ it has moved to one, and the rest still passes through that migration.
 | --- | --- |
 | Global | `<home>/.config/opencode/AGENTS.md` |
 | Rule | `<home>/.config/opencode/rules/<stem>.md`, loaded by an owned `instructions` glob in `opencode.json` |
-| Skill | `<home>/.agents/skills/<directory>/`, shared with Codex and Cursor; `<home>/.config/opencode/skills/<directory>/` when `only` leaves out Codex, Cursor, or OpenCode |
+| Skill | `<home>/.agents/skills/<directory>/`, shared with Codex and Pi; `<home>/.config/opencode/skills/<directory>/` when `only` leaves out Codex, Pi, or OpenCode |
 | Command | `<home>/.config/opencode/commands/<source-file>.md` |
 | Agent | `<home>/.config/opencode/agents/<source-file>.md` |
 | Permissions | owned native `/permissions` rule list in `opencode.json` |
-| Permissions | `<home>/.config/opencode/plugins/shell-unwrap.js`, the bundled wrapper plugin, and `<home>/.config/opencode/shell-unwrap`, the binary it asks |
+| Permissions | `<home>/.config/opencode/plugins/shell-unwrap.js`, the bundled plugin that decides every shell command, `<home>/.config/opencode/shell-unwrap`, the binary it asks, and `<home>/.config/opencode/shell-unwrap.json`, the rules beside it |
 
 The compiler owns only its glob in `instructions`; other entries, hand-written
 or added with a patch `extend`, sit beside it. Rules have no
@@ -35,9 +35,8 @@ canonical output.
 Permissions land as one ordered `/permissions` list of `{action, resource,
 effect}` rules. OpenCode appends it after every agent's built-in rules and
 applies the last match, so each action's catch-all precedes its narrower
-rules: `shell *` carries the policy's `unmatched` decision, then the allow,
-ask, and deny buckets follow in that order. The `edit` action also gates the
-write and patch tools. A patch may not touch the V1 `/permission` map, which
+rules. The `shell` action has the one rule `shell * ask`. The `edit` action
+also gates the write and patch tools. A patch may not touch the V1 `/permission` map, which
 OpenCode applies ahead of the native list, and may extend `/permissions` with
 any rule except one whose action matches `shell`, since command policy has one
 writer.
@@ -46,40 +45,23 @@ Named agents resolve `model_policy` before rendering. A profile with a model
 emits it and its `reasoningEffort`; one without emits neither, so the agent
 inherits the invoking primary agent's model and effort.
 
-Command denies and secret names land as bash `deny` entries after every allow
-and ask. This requires OpenCode 2.0 or later: 1.x answered a denial with
-`PermissionDeniedError`, whose message embedded every bash rule, roughly
-1.3 MB per denial against a real corpus. 2.0 answers with
-`Permission.BlockedError`, whose model-facing message names only the
-permission. A deny rule's `reason` lands in `<home>/.config/opencode/
-shell-unwrap.json`, keyed by every pattern the rule emits, and the plugin
-names it on the denial; the file is removed when no deny carries a reason.
-
-OpenCode matches a shell rule against a command node's raw text, so a bare
-deny misses `timeout 30 rm`, `FOO=1 rm`, and `/bin/rm`. The compiler installs
-shell-unwrap's OpenCode plugin (source: <https://github.com/dvn123/shell-unwrap>,
-vendored as `targets/shell-unwrap/opencode.js`) whenever it emits permissions. The plugin
-hooks `permission.evaluate` and denies a command when the agent's and
-session's rules deny it with its assignments, program path, or wrappers
-peeled, or its bundled and joined flags read apart (`-fu`, `--method=POST`),
-so denies land bare, with no directory copies and no copies behind
-the wrappers the plugin peels. It also asks for an allowed command when a rule
-narrower than the catch-all asks for a peeled spelling, so asks need no copies
-either; a declared wrapper it does not peel keeps them. The one allow it carries
-is through transparent wrappers (`builtin`, `command`, `env -i`/`-u`, `nice`,
-`nocorrect`, `noglob`, `nohup`, `stdbuf`, `time -p`, `timeout`, `xargs`) and
-harmless assignments (`GIT_EDITOR=true`) for a
-command that fell to the catch-all; `xargs` carries only to a rule that takes
-one more argument, and only when zsh fixes every word of the command, so a
-run-time value never rides on an allow. The audit does not model that allow.
-The peel exists once, in shell-unwrap's Go binary: the plugin asks it, at
-`<home>/.config/opencode/shell-unwrap` one directory above the plugin, for
-each review; the Claude, Codex and Cursor hooks are the same binary; and the
-audit asks it for its spellings. The `opencode.unwrap` live scenarios run
-OpenCode on the compiled output; the opt-in oracle scenario checks the audit's
-model against OpenCode on a real policy. To update the vendored source and
-the plugin, run `bun run check` in that repository, then
-`scripts/vendor <this repository>/src/coding_agents_sync/targets/shell-unwrap`.
+OpenCode matches a shell rule against a command node's raw text, so no rule
+list can cover `timeout 30 rm`, `FOO=1 rm`, or `/bin/rm`. The compiler writes
+no other shell rule than `shell * ask` and installs shell-unwrap's OpenCode
+plugin (<https://github.com/dvn123/shell-unwrap>, `dist/opencode/shell-unwrap.js`
+in its checkout) whenever it emits permissions. The plugin hooks
+`permission.evaluate` and answers every shell evaluation with the binary's
+decision for the commands OpenCode found: allow, ask, or deny with the rule's
+reason. The binary sits at `<home>/.config/opencode/shell-unwrap`, one
+directory above the plugin, beside `shell-unwrap.json`, which holds Claude's
+whole permission set, the deny reasons, and the policy
+(`claude.unwrap_policy_file`). OpenCode's own deny, such as an agent that denies
+shell, never reaches the plugin and stands. Any other native shell rule of an
+agent or session is replaced by the binary's decision. The plugin denies a
+command when the binary cannot run, so the guards fail closed. The peel exists
+once, in shell-unwrap's Go binary, which the Claude, Codex, and Antigravity
+hooks and the Pi extension share, and the audit asks it for its spellings. The
+`opencode.unwrap` live scenarios run OpenCode on the compiled output.
 
 File permissions are checked by path relative to the session directory for
 files inside it and by absolute path otherwise, and the matcher's `**/` needs

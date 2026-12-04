@@ -129,7 +129,7 @@ def test_plan_rejects_shared_native_path_before_writes(tmp_path: Path) -> None:
         )
     )
 
-    with pytest.raises(ValueError, match="Conflicting native surface target"):
+    with pytest.raises(ValueError, match="conflicting native surface target"):
         reconcile(config_root=tmp_path / "config-root", plan=plan)
 
     assert not path.exists()

@@ -1,7 +1,40 @@
 {
+  "permissions": {
+    "additionalDirectories": [
+      "~/fixture-shared"
+    ],
+    "allow": [
+      "Bash(fixture-tool status *)",
+      "Bash(fixture-tool -C* status *)",
+      "Bash(fixture-tool -C* status)",
+      "Read(**)",
+      "WebFetch(*)"
+    ],
+    "ask": [
+      "Bash(fixture-tool publish --public *)",
+      "Bash(fixture-tool publish * --public *)",
+      "Bash(fixture-tool publish * --public)",
+      "Bash(fixture-tool -* publish --public *)",
+      "Bash(fixture-tool -* publish --public)",
+      "Bash(fixture-tool -* publish * --public *)",
+      "Bash(fixture-tool -* publish * --public)",
+      "WebSearch(*)",
+      "Read(//tmp/fixture-review/**)",
+      "Edit(//tmp/fixture-review/**)"
+    ],
+    "deny": [
+      "Bash(fixture-tool remove)",
+      "Bash(fixture-tool -* remove)",
+      "Bash(*FIXTURE_TOKEN*)",
+      "Read(//**/.env)",
+      "Edit(//**/.env)",
+      "Edit(**)"
+    ]
+  },
   "policy": {
     "wrappers": {
       "env": []
     }
-  }
+  },
+  "reasons": {}
 }

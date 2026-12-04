@@ -262,80 +262,28 @@
       ]
     },
     {
-      "target": "cursor",
-      "pointer": "/fixture/cursor_settings",
-      "patched": "sha256:<hash>"
-    },
-    {
-      "target": "cursor-cli",
-      "pointer": "/fixture/cursor_cli",
-      "patched": "sha256:<hash>"
-    },
-    {
-      "target": "cursor-desktop",
-      "pointer": "/approvalMode",
+      "target": "grok",
+      "pointer": "/compat/cursor/agents",
       "hash": "sha256:<hash>"
     },
     {
-      "target": "cursor-desktop",
-      "pointer": "/fixture/cursor_desktop",
-      "patched": "sha256:<hash>"
-    },
-    {
-      "target": "cursor-desktop",
-      "pointer": "/mcpAllowlist",
-      "items": [
-        "sha256:<hash>",
-        "sha256:<hash>"
-      ]
-    },
-    {
-      "target": "cursor-desktop",
-      "pointer": "/terminalAllowlist",
-      "items": [
-        "sha256:<hash>",
-        "sha256:<hash>",
-        "sha256:<hash>",
-        "sha256:<hash>"
-      ]
-    },
-    {
-      "target": "cursor-hooks",
-      "pointer": "/hooks/beforeShellExecution",
-      "items": [
-        "sha256:<hash>"
-      ]
-    },
-    {
-      "target": "cursor-hooks",
-      "pointer": "/version",
+      "target": "grok",
+      "pointer": "/compat/cursor/hooks",
       "hash": "sha256:<hash>"
     },
     {
-      "target": "cursor-mcp",
-      "pointer": "/fixture/cursor_mcp",
-      "patched": "sha256:<hash>"
-    },
-    {
-      "target": "cursor-mcp",
-      "pointer": "/mcpServers/fixture-local/args",
-      "items": [
-        "sha256:<hash>"
-      ]
-    },
-    {
-      "target": "cursor-mcp",
-      "pointer": "/mcpServers/fixture-local/command",
+      "target": "grok",
+      "pointer": "/compat/cursor/mcps",
       "hash": "sha256:<hash>"
     },
     {
-      "target": "cursor-mcp",
-      "pointer": "/mcpServers/fixture-local/env",
+      "target": "grok",
+      "pointer": "/compat/cursor/rules",
       "hash": "sha256:<hash>"
     },
     {
-      "target": "cursor-mcp",
-      "pointer": "/mcpServers/fixture-optional/url",
+      "target": "grok",
+      "pointer": "/compat/cursor/skills",
       "hash": "sha256:<hash>"
     },
     {
@@ -397,15 +345,6 @@
       "target": "opencode",
       "pointer": "/permissions",
       "items": [
-        "sha256:<hash>",
-        "sha256:<hash>",
-        "sha256:<hash>",
-        "sha256:<hash>",
-        "sha256:<hash>",
-        "sha256:<hash>",
-        "sha256:<hash>",
-        "sha256:<hash>",
-        "sha256:<hash>",
         "sha256:<hash>",
         "sha256:<hash>",
         "sha256:<hash>",

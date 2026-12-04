@@ -11,6 +11,9 @@
   lowering in the matching translator under `targets/`, plan types in
   `output/plan.py`, and write/ownership behavior in `output/writer.py` or
   `output/native.py`. Keep `sync.py` orchestration-only.
+- A translator declares its root, manifest-owned directories, and native
+  surfaces once, in a `targets.support.Emitter`, and emits through it: files,
+  native values, and diagnostics. It never assembles a `Plan` by hand.
 - A translator lowers what `ir.resolve` hands it and never re-checks `only`,
   native fields, or omits itself. A new omission is a `Limitation`, and its
   `probe` must name a test marked `limitation_probe` in the separate
@@ -18,8 +21,8 @@
   field, or a pin of the installed build's vocabulary (its schema or its
   parser) that a new channel would change. Probe before declaring a
   limitation; it may turn out lowerable.
-- Live probes of installed agents, the permission audit, and the Cursor
-  Desktop probe live in `coding-agent-capabilities`, not here.
+- Live probes of installed agents and the permission audit live in
+  `coding-agent-capabilities`, not here.
 - After an intended output change, run
   `uv run pytest tests/test_golden.py --inline-snapshot=fix` and review the
   diff under `tests/golden/`.

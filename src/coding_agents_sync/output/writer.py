@@ -180,20 +180,6 @@ def _validate_plan(plan: Plan) -> None:
                     f"Generated output overlaps managed manifest: {path} and {manifest}"
                 )
 
-    surfaces = [
-        *((value.target, value.path) for value in plan.native_values),
-        *((patch.target, patch.path) for patch in plan.native_patches),
-    ]
-    target_paths: dict[str, Path] = {}
-    path_targets: dict[Path, str] = {}
-    for target, path in surfaces:
-        previous_path = target_paths.setdefault(target, path)
-        if previous_path != path:
-            raise ValueError(f"Conflicting native surface path: {target}")
-        previous_target = path_targets.setdefault(path, target)
-        if previous_target != target:
-            raise ValueError(f"Conflicting native surface target: {path}")
-
     # Generated pointers own their output outright, so any overlap between two
     # of them is ambiguous. A patch may additionally contribute to a generated
     # pointer, but only by agreeing with it or adding to a container the

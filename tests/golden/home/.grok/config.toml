@@ -1,0 +1,6 @@
+[compat.cursor]
+skills = false
+rules = false
+agents = false
+mcps = false
+hooks = false

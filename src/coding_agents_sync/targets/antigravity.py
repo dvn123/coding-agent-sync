@@ -12,10 +12,9 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from ..ir import resolve
 from ..limits import antigravity_path
 from ..models import SyncContext
-from ..output.plan import Diagnostic, NativeValue, OwnedFile, OwnedTree, Plan
+from ..output.plan import Plan
 from ..sources import (
     AgentTool,
     Decision,
@@ -24,24 +23,20 @@ from ..sources import (
     PermissionTool,
     SourceBundle,
 )
-from .claude import permission_values as claude_permission_values
-from .claude import shell_entries as claude_shell_entries
+from .claude import unwrap_policy_file
 from .permissions import (
     UNWRAP_HOOK_PATH,
-    UNWRAP_TIMEOUT_SECONDS,
-    fold_edit_write,
+    pre_tool_hook,
     unwrap_binary,
-    unwrap_rules,
 )
 from .support import (
-    collision_error,
+    Emitter,
+    Servers,
     command_tree,
-    declared_trees,
+    instructions,
     markdown,
-    mcp_servers,
     mcp_tool_decisions,
-    native_inputs,
-    skill_collisions,
+    skill_fields,
     skill_tree,
     with_skill_scripts,
 )
@@ -81,54 +76,31 @@ def _server(server: McpServerSource, fields: dict[str, object]) -> dict[str, obj
 
 
 def _unwrap_hook(
+    em: Emitter,
     sources: SourceBundle,
     permissions: PermissionSource,
     tools: Mapping[PermissionTool, Decision],
-    root: Path,
-) -> tuple[list[OwnedFile], NativeValue]:
+) -> None:
     """shell-unwrap's hook and the rules it reads beside itself: Claude's
     whole permission set, whose decisions it already makes, since no native
     command rule is written."""
-    script = root / UNWRAP_HOOK_PATH
-    rules = {
-        pointer[1]: value
-        for pointer, value in claude_permission_values(
-            sources, tools, {"allow": [], "ask": [], "deny": []}
-        )
-        if pointer[0] == "permissions"
-    }
-    hook = {
-        "matcher": "run_command",
-        "hooks": [
-            {
-                "type": "command",
-                "command": f"{shlex.quote(script.as_posix())} antigravity",
-                "timeout": UNWRAP_TIMEOUT_SECONDS,
-            }
-        ],
-    }
-    files = [
-        unwrap_binary(script, root),
-        unwrap_rules(
-            script.with_suffix(".json"),
-            root,
-            rules,
-            permissions,
-            claude_shell_entries,
-        ),
+    script = em.root / UNWRAP_HOOK_PATH
+    em.files += [
+        unwrap_binary(script, em.root),
+        unwrap_policy_file(script.with_suffix(".json"), em.root, sources, tools),
     ]
-    return files, NativeValue(
+    command = f"{shlex.quote(script.as_posix())} antigravity"
+    em.set(
         "antigravity-hooks",
-        root / "hooks.json",
         ("coding-agents", "PreToolUse"),
-        [hook],
+        [pre_tool_hook("run_command", command)],
     )
 
 
 def _cli_settings(
     permissions: PermissionSource,
     tools: Mapping[PermissionTool, Decision],
-    servers: list[tuple[McpServerSource, dict[str, Any]]],
+    servers: Servers,
     home: Path,
 ) -> dict[tuple[str, ...], Any]:
     """The agent mode and the file, web, and MCP rules; deny outranks ask, and
@@ -183,72 +155,44 @@ def _cli_settings(
 
 
 def compile_antigravity(ctx: SyncContext, sources: SourceBundle) -> Plan:
-    root = ctx.antigravity
+    em = Emitter(
+        ctx,
+        "antigravity",
+        "Antigravity",
+        ctx.home / ".gemini" / "config",
+        {"rules": "file", "skills": "dir", "agents": "file"},
+        {
+            "antigravity-cli": (ctx.home / CLI_SETTINGS, "antigravity-cli-settings"),
+            "antigravity-mcp": ("mcp_config.json", "antigravity-mcp"),
+            "antigravity-hooks": ("hooks.json", "antigravity-hooks"),
+            # The App's own settings; the compiler writes nothing there itself.
+            "antigravity-app": ("config.json", "antigravity-app"),
+        },
+    )
+    root = em.root
     sources = with_skill_scripts(sources, "antigravity", root, ctx.home)
-    files: list[OwnedFile] = []
-    trees = [
-        OwnedTree(root, (), root, manifest_mode="file", declaration=True),
-        *declared_trees(
-            root, (("rules", "file"), ("skills", "dir"), ("agents", "file"))
-        ),
-    ]
-    diagnostics: list[Diagnostic] = []
-
-    globals_, issues = resolve("antigravity", sources.globals[:1])
-    diagnostics.extend(issues)
-    for item in globals_:
-        content = (item.source.body.rstrip() + "\n").encode()
-        files.append(OwnedFile(root / "AGENTS.md", content, root))
-
-    rules, issues = resolve("antigravity", sources.rules)
-    diagnostics.extend(issues)
-    for item in rules:
+    for item in em.resolve(sources.globals[:1]):
+        em.file("AGENTS.md", instructions(item.source))
+    for item in em.resolve(sources.rules):
         rule = item.source
-        meta = {"trigger": "always_on"}
+        meta: dict[str, Any] = {"trigger": "always_on"}
         if description := rule.description.strip():
             meta["description"] = description
-        files.append(
-            OwnedFile(
-                root / "rules" / f"{rule.stem}.md",
-                markdown(meta, rule.body),
-                root / "rules",
-            )
-        )
-
-    skills, issues = resolve("antigravity", sources.skills)
-    diagnostics.extend(issues)
-    for item in skills:
-        skill = item.source
-        meta: dict[str, object] = {
-            "name": skill.name,
-            "description": skill.description,
-        }
-        if skill.disable_model_invocation:
-            meta["disable-model-invocation"] = True
-        if skill.metadata:
-            meta["metadata"] = skill.metadata
-        trees.append(skill_tree(skill, root / "skills", meta))
-
+        em.file(f"rules/{rule.stem}.md", markdown(meta, rule.body))
+    for item in em.resolve(sources.skills):
+        meta = skill_fields(item.source, "disable-model-invocation", "metadata")
+        em.trees.append(skill_tree(item.source, root / "skills", meta))
     # A command becomes a skill the user runs as `/name`, as Antigravity's own
     # migration does.
-    collisions = skill_collisions(sources, "antigravity")
-    commands, issues = resolve("antigravity", sources.commands)
-    diagnostics.extend(issues)
-    for item in commands:
+    for item in em.commands_as_skills(sources):
         command = item.source
-        if command.stem in collisions:
-            diagnostics.append(collision_error(command))
-            continue
         meta = {
             "name": command.stem,
             "description": command.description,
             "disable-model-invocation": True,
         }
-        trees.append(command_tree(command, root / "skills", meta))
-
-    agents, issues = resolve("antigravity", sources.agents)
-    diagnostics.extend(issues)
-    for item in agents:
+        em.trees.append(command_tree(command, root / "skills", meta))
+    for item in em.resolve(sources.agents):
         agent = item.source
         denied = {tool for entry in agent.deny for tool in AGENT_DENIES[entry]}
         meta = {
@@ -258,55 +202,17 @@ def compile_antigravity(ctx: SyncContext, sources: SourceBundle) -> Plan:
             "subagent": True,
             "mainAgent": False,
         }
-        files.append(
-            OwnedFile(
-                root / "agents" / agent.path.name,
-                markdown(meta, agent.body),
-                root / "agents",
-            )
+        em.file(f"agents/{agent.path.name}", markdown(meta, agent.body))
+    servers = em.mcp_servers(sources)
+    for server, fields in servers:
+        em.set_each(
+            "antigravity-mcp", ("mcpServers", server.id), _server(server, fields)
         )
-
-    servers, issues = mcp_servers(sources, "antigravity")
-    diagnostics.extend(issues)
-    mcp_config = root / "mcp_config.json"
-    native_values = [
-        NativeValue(
-            "antigravity-mcp", mcp_config, ("mcpServers", server.id, key), value
-        )
-        for server, fields in servers
-        for key, value in _server(server, fields).items()
-    ]
     if permissions := sources.permissions:
-        _, issues = resolve("antigravity", [permissions])
-        diagnostics.extend(issues)
-        tools, note = fold_edit_write(permissions.tools, "Antigravity")
-        if note:
-            diagnostics.append(Diagnostic("warning", note, permissions.paths[0]))
-        hook_files, hook = _unwrap_hook(sources, permissions, tools, root)
-        files.extend(hook_files)
-        native_values.append(hook)
-        native_values += [
-            NativeValue("antigravity-cli", ctx.home / CLI_SETTINGS, pointer, value)
-            for pointer, value in _cli_settings(
-                permissions, tools, servers, ctx.home
-            ).items()
-        ]
-    native = native_inputs(
-        config_root=ctx.config_root,
-        target="antigravity",
-        root=root,
-        surfaces=(
-            ("antigravity-cli", ctx.home / CLI_SETTINGS, "antigravity-cli-settings"),
-            ("antigravity-mcp", mcp_config, "antigravity-mcp"),
-            ("antigravity-hooks", root / "hooks.json", "antigravity-hooks"),
-            # The App's own settings; the compiler writes nothing there itself.
-            ("antigravity-app", root / "config.json", "antigravity-app"),
-        ),
-    )
-    return Plan(
-        tuple((*files, *native.raw)),
-        tuple((*trees, native.raw_tree)),
-        tuple(native_values),
-        tuple(native.patches),
-        tuple((*diagnostics, *native.diagnostics)),
-    )
+        tools = em.folded_tools(permissions)
+        _unwrap_hook(em, sources, permissions, tools)
+        for pointer, value in _cli_settings(
+            permissions, tools, servers, ctx.home
+        ).items():
+            em.set("antigravity-cli", pointer, value)
+    return em.plan()

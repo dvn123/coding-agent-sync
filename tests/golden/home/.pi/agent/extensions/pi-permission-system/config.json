@@ -2,16 +2,7 @@
   "permission": {
     "*": "allow",
     "bash": {
-      "*": "ask",
-      "fixture-tool status *": "allow",
-      "fixture-tool -C* status *": "allow",
-      "fixture-tool publish --public *": "ask",
-      "fixture-tool publish * --public *": "ask",
-      "fixture-tool -* publish --public *": "ask",
-      "fixture-tool -* publish * --public *": "ask",
-      "fixture-tool remove": "deny",
-      "fixture-tool -* remove": "deny",
-      "*FIXTURE_TOKEN*": "deny"
+      "*": "allow"
     },
     "read": "allow",
     "grep": "allow",

@@ -91,7 +91,7 @@ pointer-owned and preserve unnamed siblings.
 | --- | --- |
 | Global and rules | `<home>/.codex/AGENTS.md` |
 | Typed rule policy | `<home>/.codex/rules/coding-agents.rules` |
-| Skill | `<home>/.agents/skills/<directory>/`, shared with Cursor and OpenCode; `<home>/.codex/skills/<directory>/` when `only` leaves out Codex, Cursor, or OpenCode |
+| Skill | `<home>/.agents/skills/<directory>/`, shared with OpenCode and Pi; `<home>/.codex/skills/<directory>/` when `only` leaves out Codex, OpenCode, or Pi |
 | Command | `<home>/.codex/skills/<stem>/` with implicit invocation off |
 | Agent | `<home>/.codex/agents/<stem>.toml` |
 | Permissions | owned `default_permissions` and `permissions.coding-agents` in `<home>/.codex/config.toml` |
@@ -105,7 +105,7 @@ strict `targets.codex.native.rules` entries containing a non-empty literal
 `justification`. A pattern token may be a list of alternatives for that
 position. Unknown values are errors.
 
-Codex 0.166 has no custom prompts, and its own command migration turns a
+Codex has no custom prompts, and its own command migration turns a
 command into a skill, so a command lowers to `skills/<stem>/` with
 `policy.allow_implicit_invocation: false`: the user invokes it, the model
 never does by itself. Codex skills do not expand `$ARGUMENTS` or `$1`, so such
@@ -132,7 +132,8 @@ Allow rules never project and owe no omission: a Codex `allow` rule runs the
 command outside the sandbox, while an unlisted command already runs inside
 it.
 
-shell-unwrap's hook binary carries the denies the prefix rules miss. It lands
+The native prefix rules stay. shell-unwrap's hook binary only denies, and
+carries the denies the prefix rules miss. It lands
 in `hooks/shell-unwrap` beside a `shell-unwrap.json` that holds every deny as
 a Claude `Bash(...)` pattern, text and exact rules included, and runs as a
 `Bash` `PreToolUse` command in `config.toml`. It denies a call when any peeled
@@ -186,7 +187,7 @@ entry, so no command sees those variables; a patch broadens the list with
 `extend`. A command that only names one is not refused, since prefix rules
 cannot match text. `workspace.ask` has no channel and needs an omit, and so
 does `unmatched: allow`: Codex
-0.166 retired the `untrusted` approval policy, and `on-request` already runs
+retired the `untrusted` approval policy, and `on-request` already runs
 an unlisted command inside the sandbox, so the approval policy stays with the
 user's patch. `unmatched: sandbox` is that behaviour by name and needs no omit;
 a native `default_permissions: :danger-full-access` beside it is an error,

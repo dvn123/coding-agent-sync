@@ -7,9 +7,3 @@ tools:
   inspect: allow
   submit: ask
   erase: deny
-targets:
-  cursor:
-    native:
-      command: /opt/fixture/bin/fixture-mcp
-    omit:
-      - tools

@@ -3,7 +3,7 @@ import re
 import shlex
 from collections.abc import Iterator, Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import (
     AliasChoices,
@@ -13,7 +13,6 @@ from pydantic import (
     model_validator,
 )
 
-from ..ir import resolve
 from ..models import SyncContext
 from ..output.patches import (
     Operation,
@@ -24,55 +23,44 @@ from ..output.patches import (
     display_pointer,
     touches,
 )
-from ..output.plan import (
-    Diagnostic,
-    NativePatch,
-    NativeValue,
-    OwnedFile,
-    Plan,
-)
+from ..output.plan import Diagnostic, NativePatch, OwnedFile, Plan
 from ..sources import (
-    EFFORT_LEVELS,
     AgentSource,
     AgentTool,
     Decision,
+    Effort,
     McpServerSource,
     PermissionSource,
     PermissionTool,
     SourceBundle,
     StrictModel,
-    resolve_model_policy,
 )
 from .permissions import (
-    CLAUDE_PEELED_PREFIXES,
     CLAUDE_TOOL_PATTERNS,
     UNWRAP_HOOK_PATH,
-    UNWRAP_TIMEOUT_SECONDS,
     bucket_entries,
     bucket_patterns,
     claude_path,
     denied_paths,
-    fold_edit_write,
     glob_variants,
     literal_directories,
+    pre_tool_hook,
     secret_name_variants,
     tool_patterns,
     unwrap_binary,
     unwrap_command,
     unwrap_peeled_prefixes,
     unwrap_reasons_file,
+    unwrap_rules,
+    unwrap_unavailable,
 )
 from .support import (
-    collision_error,
+    Emitter,
     command_tree,
-    declared_trees,
-    frontmatter,
+    instructions,
     markdown,
-    mcp_servers,
     mcp_tool_decisions,
-    native_inputs,
-    one_of,
-    skill_collisions,
+    skill_fields,
     skill_tree,
     with_skill_scripts,
 )
@@ -112,24 +100,6 @@ CLAUDE_MCP_WILDCARD = "mcp__*"
 CLAUDE_AGENT_TOOL = re.compile(
     r"[A-Z][A-Za-z0-9]*|mcp__[\w.-]+(?:__(?:[\w.-]+|\*))?", re.ASCII
 )
-# Closed vocabularies of Claude's agent frontmatter schema. `model` is
-# excluded: it also accepts any full model ID, so it has no closed set.
-CLAUDE_AGENT_VOCABULARIES = {
-    "permission_mode": frozenset(
-        {
-            "default",
-            "acceptEdits",
-            "auto",
-            "dontAsk",
-            "bypassPermissions",
-            "plan",
-            "manual",
-        }
-    ),
-    "memory": frozenset({"user", "project", "local"}),
-    "isolation": frozenset({"worktree", "remote"}),
-    "effort": EFFORT_LEVELS,
-}
 
 
 def _tool_entries(value: str | list[str]) -> list[str]:
@@ -139,18 +109,30 @@ def _tool_entries(value: str | list[str]) -> list[str]:
 
 
 class ClaudeAgentNative(StrictModel):
+    # `model` also takes any full model ID, so only these sets are closed.
     name: str | None = None
     description: str | None = None
     tools: str | list[str] | None = None
     disallowed_tools: str | list[str] | None = Field(None, alias="disallowedTools")
-    effort: str | None = None
+    effort: Effort | None = None
     background: bool | None = None
     color: str | None = None
     model: str | None = None
-    permission_mode: str | None = Field(None, alias="permissionMode")
+    permission_mode: (
+        Literal[
+            "default",
+            "acceptEdits",
+            "auto",
+            "dontAsk",
+            "bypassPermissions",
+            "plan",
+            "manual",
+        ]
+        | None
+    ) = Field(None, alias="permissionMode")
     max_turns: int | None = Field(None, alias="maxTurns")
-    isolation: str | None = None
-    memory: str | None = None
+    isolation: Literal["worktree", "remote"] | None = None
+    memory: Literal["user", "project", "local"] | None = None
     initial_prompt: str | None = Field(None, alias="initialPrompt")
     skills: list[str] | None = None
     # Server names from the user's config, or inline server definitions.
@@ -190,14 +172,6 @@ class ClaudeAgentNative(StrictModel):
                     + (f", or `{CLAUDE_MCP_WILDCARD}`" if denylist else "")
                 )
         return value
-
-    @field_validator("permission_mode", "memory", "isolation", "effort")
-    @classmethod
-    def _validate_vocabularies(
-        cls, value: str | None, info: ValidationInfo
-    ) -> str | None:
-        field = str(info.field_name)
-        return one_of(field, value, CLAUDE_AGENT_VOCABULARIES[field])
 
     @model_validator(mode="after")
     def _validate_tools_resolve(self) -> ClaudeAgentNative:
@@ -246,10 +220,9 @@ def _agent_meta(
 
 def shell_entries(permissions: PermissionSource) -> Iterator[tuple[str, str, str]]:
     """Claude's hook is shell-unwrap's, so a guard needs no copy behind a
-    wrapper either Claude or the hook sees through."""
-    return bucket_entries(
-        permissions, glob_variants, CLAUDE_PEELED_PREFIXES | unwrap_peeled_prefixes()
-    )
+    wrapper the hook sees through; those include every wrapper Claude peels
+    itself."""
+    return bucket_entries(permissions, glob_variants, unwrap_peeled_prefixes())
 
 
 # Claude matches an allow only against a flat command, peels `xargs` only bare,
@@ -265,35 +238,36 @@ def shell_entries(permissions: PermissionSource) -> Iterator[tuple[str, str, str
 # Printed when the hook cannot run. The deny rules leave `xargs` with
 # options to the hook, so its absence must not pass a command silently, except
 # in bypass permissions mode, which still shows a hook's ask.
-UNWRAP_UNAVAILABLE = {
-    "hookSpecificOutput": {
-        "hookEventName": "PreToolUse",
-        "permissionDecision": "ask",
-        "permissionDecisionReason": (
-            "shell-unwrap could not run, so its guards were not checked"
-        ),
-    }
-}
-
-
 def _unwrap_hook(script: Path) -> dict[str, Any]:
     command = unwrap_command(
         shlex.quote(script.as_posix()),
         "claude",
-        UNWRAP_UNAVAILABLE,
+        unwrap_unavailable("ask"),
         silent_in_bypass=True,
     )
     # Monitor runs its command in the Bash tool's shell under the Bash rules.
-    return {
-        "matcher": "Bash|Monitor",
-        "hooks": [
-            {
-                "type": "command",
-                "command": command,
-                "timeout": UNWRAP_TIMEOUT_SECONDS,
-            }
-        ],
+    return pre_tool_hook("Bash|Monitor", command)
+
+
+def unwrap_policy_file(
+    path: Path,
+    manifest_root: Path,
+    sources: SourceBundle,
+    tools: Mapping[PermissionTool, Decision],
+) -> OwnedFile:
+    """The `shell-unwrap.json` of a host whose whole command policy is
+    shell-unwrap: Claude's permission set, whose decisions it already makes,
+    with the denies' reasons and the policy."""
+    permissions = sources.permissions
+    assert permissions is not None
+    rules = {
+        pointer[1]: value
+        for pointer, value in permission_values(
+            sources, tools, {"allow": [], "ask": [], "deny": []}
+        )
+        if pointer[0] == "permissions"
     }
+    return unwrap_rules(path, manifest_root, rules, permissions, shell_entries)
 
 
 def permission_values(
@@ -460,185 +434,78 @@ def _optional_servers(
 
 
 def compile_claude(ctx: SyncContext, sources: SourceBundle) -> Plan:
-    root = ctx.claude
-    sources = with_skill_scripts(sources, "claude", root, ctx.home)
-    files: list[OwnedFile] = []
-    trees = declared_trees(
-        root,
-        (("rules", "file"), ("skills", "dir"), ("agents", "file"), ("mcp", "file")),
+    em = Emitter(
+        ctx,
+        "claude",
+        "Claude",
+        ctx.home / ".claude",
+        {"rules": "file", "skills": "dir", "agents": "file", "mcp": "file"},
+        {
+            "claude": ("settings.json", "claude-settings"),
+            "claude-mcp": (ctx.home / ".claude.json", "claude-mcp"),
+        },
     )
-    diagnostics: list[Diagnostic] = []
-    globals_, issues = resolve("claude", sources.globals[:1])
-    diagnostics.extend(issues)
-    for global_ in globals_:
-        files.append(
-            OwnedFile(
-                root / "CLAUDE.md",
-                (global_.source.body.rstrip() + "\n").encode(),
-                root,
-            )
+    root = em.root
+    sources = with_skill_scripts(sources, "claude", root, ctx.home)
+    for item in em.resolve(sources.globals[:1]):
+        em.file("CLAUDE.md", instructions(item.source))
+    for item in em.resolve(sources.rules):
+        em.file(f"rules/{item.source.stem}.md", instructions(item.source))
+    for item in em.resolve(sources.skills, ClaudeSkillNative):
+        skill = item.source
+        fields = skill_fields(
+            skill, "license", "metadata", "paths", "disable-model-invocation"
         )
-    rules, issues = resolve("claude", sources.rules)
-    diagnostics.extend(issues)
-    for rule in rules:
-        files.append(
-            OwnedFile(
-                root / "rules" / f"{rule.source.stem}.md",
-                (rule.source.body.rstrip() + "\n").encode(),
-                root / "rules",
-            )
-        )
-    skills, issues = resolve("claude", sources.skills, ClaudeSkillNative)
-    diagnostics.extend(issues)
-    for resolved in skills:
-        skill = resolved.source
-        meta, issues = frontmatter(
-            skill.path,
-            {
-                "name": skill.name,
-                "description": skill.description,
-                **({"license": skill.license} if skill.license else {}),
-                **({"metadata": skill.metadata} if skill.metadata else {}),
-                **({"paths": skill.paths} if skill.paths else {}),
-                **(
-                    {"disable-model-invocation": True}
-                    if skill.disable_model_invocation
-                    else {}
-                ),
-            },
-            resolved.native,
-            resolved.raw,
-        )
-        diagnostics.extend(issues)
-        trees.append(skill_tree(skill, root / "skills", meta))
-    collisions = skill_collisions(sources, "claude")
+        meta = em.meta(skill.path, fields, item.native, item.raw)
+        em.trees.append(skill_tree(skill, root / "skills", meta))
     # Claude merged commands into skills: a skill answers the same `/name` and
     # takes the same frontmatter.
-    commands, issues = resolve("claude", sources.commands, ClaudeSkillNative)
-    diagnostics.extend(issues)
-    for resolved in commands:
-        command = resolved.source
-        if command.stem in collisions:
-            diagnostics.append(collision_error(command))
-            continue
+    for item in em.commands_as_skills(sources, ClaudeSkillNative):
+        command = item.source
         canonical = {"name": command.stem, "description": command.description}
         if command.execution.agent:
             canonical["agent"] = command.execution.agent
         if command.execution.subtask:
             canonical["context"] = "fork"
-        meta, issues = frontmatter(
-            command.path, canonical, resolved.native, resolved.raw
-        )
-        diagnostics.extend(issues)
-        trees.append(command_tree(command, root / "skills", meta))
-    agents, issues = resolve("claude", sources.agents, ClaudeAgentNative)
-    diagnostics.extend(issues)
-    for resolved in agents:
-        agent, native = resolved.source, resolved.native
-        policy = resolve_model_policy(sources, agent, "claude")
+        meta = em.meta(command.path, canonical, item.native, item.raw)
+        em.trees.append(command_tree(command, root / "skills", meta))
+    for item in em.resolve(sources.agents, ClaudeAgentNative):
+        agent, native = item.source, item.native
+        policy = em.model_policy(sources, item, ("model", "effort"))
         if policy is not None:
-            conflicts = {
-                key
-                for key in ("model", "effort")
-                if key in resolved.block.native or key in resolved.raw
-            }
-            if agent.effort:
-                conflicts.add("effort")
-            if conflicts:
-                diagnostics.append(
-                    Diagnostic(
-                        "error",
-                        "model policy owns Claude fields: "
-                        + ", ".join(sorted(conflicts)),
-                        agent.path,
-                    )
-                )
             native = native.model_copy(
-                update={
-                    "model": policy.model or "inherit",
-                    "effort": policy.effort,
-                }
+                update={"model": policy.model or "inherit", "effort": policy.effort}
             )
-        meta, issues = frontmatter(
+        meta = em.meta(
             agent.path,
             _agent_meta(agent, native, policy),
             # The portable deny list and the native one land as one list.
             native.model_copy(update={"disallowed_tools": None}),
-            resolved.raw,
+            item.raw,
         )
-        diagnostics.extend(issues)
-        files.append(
-            OwnedFile(
-                root / "agents" / agent.path.name,
-                markdown(meta, agent.body),
-                root / "agents",
-            )
-        )
-    folded = fold_edit_write(
-        sources.permissions.tools if sources.permissions else {}, "Claude"
-    )
-    hook_values: list[NativeValue] = []
-    if permissions := sources.permissions:
-        _, issues = resolve("claude", [permissions])
-        diagnostics.extend(issues)
-        if note := folded[1]:
-            diagnostics.append(Diagnostic("warning", note, permissions.paths[0]))
-        script = root / UNWRAP_HOOK_PATH
-        files.append(unwrap_binary(script, root))
-        files.extend(unwrap_reasons_file(root, permissions, shell_entries))
-        hook_values.append(
-            NativeValue(
-                "claude",
-                root / "settings.json",
-                ("hooks", "PreToolUse"),
-                [_unwrap_hook(script)],
-            )
-        )
-    servers, issues = mcp_servers(sources, "claude")
-    diagnostics.extend(issues)
+        em.file(f"agents/{agent.path.name}", markdown(meta, agent.body))
+    permissions = sources.permissions
+    tools = em.folded_tools(permissions)
+    script = root / UNWRAP_HOOK_PATH
+    if permissions:
+        em.files.append(unwrap_binary(script, root))
+        em.files.extend(unwrap_reasons_file(root, permissions, shell_entries))
+    servers = em.mcp_servers(sources)
     mcp_rules: dict[Decision, list[str]] = {"allow": [], "ask": [], "deny": []}
     # A disabled server's rules stay, so a session that loads it keeps them.
     for server, tool, decision in mcp_tool_decisions(servers):
         mcp_rules[decision].append(f"mcp__{server}__{tool}")
-    registered = [(server, fields) for server, fields in servers if server.enabled]
-    optional = [(server, fields) for server, fields in servers if not server.enabled]
-    settings_values = (
-        *(
-            NativeValue("claude", root / "settings.json", pointer, value)
-            for pointer, value in permission_values(sources, folded[0], mcp_rules)
-        ),
-        *hook_values,
-        *(
-            NativeValue(
-                "claude-mcp",
-                ctx.home / ".claude.json",
-                ("mcpServers", server.id, key),
-                value,
-            )
-            for server, fields in registered
-            for key, value in _claude_server(fields).items()
-        ),
-    )
-    native = native_inputs(
-        config_root=ctx.config_root,
-        target="claude",
-        root=root,
-        surfaces=(
-            ("claude", root / "settings.json", "claude-settings"),
-            ("claude-mcp", ctx.home / ".claude.json", "claude-mcp"),
-        ),
-    )
-    patches = native.patches
-    if optional:
-        patches[1], optional_files, issues = _optional_servers(
-            patches[1], optional, root
+    for pointer, value in permission_values(sources, tools, mcp_rules):
+        em.set("claude", pointer, value)
+    if permissions:
+        em.set("claude", ("hooks", "PreToolUse"), [_unwrap_hook(script)])
+    for server, fields in servers:
+        if server.enabled:
+            em.set_each("claude-mcp", ("mcpServers", server.id), _claude_server(fields))
+    if optional := [item for item in servers if not item[0].enabled]:
+        em.patches["claude-mcp"], files, issues = _optional_servers(
+            em.patches["claude-mcp"], optional, root
         )
-        files.extend(optional_files)
-        diagnostics.extend(issues)
-    return Plan(
-        tuple((*files, *native.raw)),
-        tuple((*trees, native.raw_tree)),
-        settings_values,
-        tuple(patches),
-        tuple((*diagnostics, *native.diagnostics)),
-    )
+        em.files += files
+        em.diagnostics += issues
+    return em.plan()
