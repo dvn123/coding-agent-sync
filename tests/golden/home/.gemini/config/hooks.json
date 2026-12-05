@@ -2,7 +2,7 @@
   "coding-agents": {
     "PreToolUse": [
       {
-        "matcher": "run_command",
+        "matcher": "run_command|read_file|write_file|edit_file|view_file|list_dir|find_by_name|grep_search|write_to_file|replace_file_content|multi_replace_file_content",
         "hooks": [
           {
             "type": "command",

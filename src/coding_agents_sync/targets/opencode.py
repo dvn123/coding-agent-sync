@@ -1,6 +1,5 @@
 import fnmatch
 import re
-from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any, Literal
 
@@ -10,9 +9,7 @@ from ..output.patches import PatchError, display_pointer, touches
 from ..output.plan import Diagnostic, NativePatch, NativeValue, OwnedTree, Plan
 from ..sources import (
     AgentTool,
-    Decision,
     McpServerSource,
-    PermissionTool,
     SkillSource,
     SourceBundle,
     StrictModel,
@@ -22,9 +19,6 @@ from .permissions import (
     UNWRAP_NAME,
     UNWRAP_RULES,
     UNWRAP_SOURCE,
-    denied_paths,
-    external_directory_rules,
-    opencode_paths,
     unwrap_binary,
 )
 from .support import (
@@ -114,9 +108,11 @@ def opencode_skill(
 
 
 # OpenCode matches a shell rule against a command's raw text, so it misses a
-# wrapped, quoted, or looped command. Its shell rules therefore only ask, and
-# shell-unwrap's bundled plugin answers each ask with the decision of its
-# binary, one directory above it, under the rules beside that binary.
+# wrapped, quoted, or looped command, and a file rule against a path relative
+# to the session directory, so one pattern needs several spellings. Its shell,
+# read and edit rules therefore only ask, and shell-unwrap's bundled plugin
+# answers each ask with the decision of its binary, one directory above it,
+# under the rules beside that binary.
 UNWRAP_PLUGIN = UNWRAP_SOURCE / "dist/opencode/shell-unwrap.js"
 UNWRAP_PLUGIN_NAME = "shell-unwrap.js"
 
@@ -135,7 +131,6 @@ def _opencode_server(fields: dict[str, Any]) -> dict[str, Any]:
 def _permissions(
     sources: SourceBundle,
     config: Path,
-    tools: Mapping[PermissionTool, Decision],
     servers: list[tuple[McpServerSource, dict[str, Any]]],
 ) -> tuple[NativeValue, ...]:
     # An MCP tool's action is `<server>_<tool>`, apart from every built-in one.
@@ -145,42 +140,28 @@ def _permissions(
     ]
     if not (permissions := sources.permissions):
         return (NativeValue("opencode", config, ("permissions",), mcp),) if mcp else ()
-    denied = [
-        variant
-        for path in denied_paths(permissions)
-        for variant in opencode_paths(path)
+    # The plugin decides every shell command, and every read and edit by the
+    # path rules; `edit` also gates OpenCode's write and patch tools. Each
+    # catch-all asks, so the install fails closed without the plugin, and a
+    # later rule of an agent or session still allows what the path rules do
+    # not decide.
+    rules = [
+        {"action": action, "resource": "*", "effect": "ask"}
+        for action in ("shell", "read", "edit")
     ]
-    rules: list[dict[str, str]] = []
-
-    def add(action: str, effect: str, resources: Iterable[str]) -> None:
-        rules.extend(
-            {"action": action, "resource": resource, "effect": effect}
-            for resource in resources
+    rules += [
+        {"action": tool, "resource": "*", "effect": decision}
+        for tool in ("webfetch", "websearch")
+        if (decision := permissions.tools.get(tool))
+    ]
+    # The plugin also decides each external directory OpenCode names, over
+    # OpenCode's own `*: ask` default and built-in allows (tool output, tmp,
+    # config). A command OpenCode cannot analyze asks for `*`, which no path
+    # rule can judge, so an allow of every directory lands as a rule.
+    if permissions.workspace.unmatched == "allow":
+        rules.append(
+            {"action": "external_directory", "resource": "*", "effect": "allow"}
         )
-
-    # OpenCode applies the last matching rule, so each action's catch-all
-    # precedes its narrower rules. The plugin decides every shell command.
-    add("shell", "ask", ["*"])
-    # `edit` also gates OpenCode's write and patch tools.
-    for tool in ("read", "edit"):
-        if decision := tools.get(tool):
-            add(tool, decision, ["*"])
-        if tool == "edit":
-            add(
-                tool,
-                "ask",
-                [
-                    variant
-                    for directory in permissions.workspace.edit_ask
-                    for variant in opencode_paths(f"{directory}/**")
-                ],
-            )
-        add(tool, "deny", denied)
-    for tool in ("webfetch", "websearch"):
-        if decision := permissions.tools.get(tool):
-            add(tool, decision, ["*"])
-    for effect, resources in external_directory_rules(permissions.workspace):
-        add("external_directory", effect, resources)
     return (NativeValue("opencode", config, ("permissions",), rules + mcp),)
 
 
@@ -291,7 +272,7 @@ def compile_opencode(ctx: SyncContext, sources: SourceBundle) -> Plan:
             unwrap_policy_file(root / UNWRAP_RULES, root, sources, tools),
         ]
     servers = em.mcp_servers(sources)
-    em.values += _permissions(sources, root / "opencode.json", tools, servers)
+    em.values += _permissions(sources, root / "opencode.json", servers)
     for server, fields in servers:
         em.set_each(
             "opencode",

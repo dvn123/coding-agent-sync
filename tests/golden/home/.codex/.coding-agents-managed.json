@@ -2,6 +2,6 @@
   "entries": {
     "AGENTS.md": "sha256:8244b931ed4009ef2187616a5d2d6a772580f38eb817a57963ed2ee787c213aa",
     "hooks/shell-unwrap": "sha256:526c8108e8546d52eee21a9af77755d17c6172e84ebb756173d782647b2789e9",
-    "hooks/shell-unwrap.json": "sha256:2566bf3d8a67b3ce30d90c0e0f2e2a44cfe14cfcdad6d4210980c8bf8bd94def"
+    "hooks/shell-unwrap.json": "sha256:ed86e726357d6e3247161046a7983cc5ab33ff5951de3d2d62d79b7344bc67b5"
   }
 }

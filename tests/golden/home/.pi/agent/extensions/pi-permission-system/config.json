@@ -4,31 +4,12 @@
     "bash": {
       "*": "allow"
     },
-    "read": "allow",
-    "grep": "allow",
-    "find": "allow",
-    "ls": "allow",
-    "edit": "ask",
-    "write": "deny",
-    "path": {
-      "*": "allow",
-      "**/.env": "deny"
-    },
-    "external_directory": {
-      "*": "ask",
-      "~/fixture-shared": "allow",
-      "~/fixture-shared/*": "allow",
-      "/tmp/fixture-review": "ask",
-      "/tmp/fixture-review/*": "ask"
-    },
+    "external_directory": "allow",
     "mcp": {
       "fixture-local:inspect": "allow",
       "fixture-local:submit": "ask",
       "fixture-local:erase": "deny",
       "fixture-optional:lookup": "allow"
     }
-  },
-  "piInfrastructureReadPaths": [
-    "~/.agents/skills"
-  ]
+  }
 }

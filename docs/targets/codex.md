@@ -128,16 +128,24 @@ because no prefix can skip them. Codex resolves an absolute program path to
 its basename itself. The option-hole heads and the tail-after-arguments
 spellings have no prefix form, and an ask with a text predicate or an exact
 match is dropped with a warning; these fall to Codex's own approval flow.
-Allow rules never project and owe no omission: a Codex `allow` rule runs the
-command outside the sandbox, while an unlisted command already runs inside
-it.
+Allow rules never become prefix rules and owe no omission: a Codex `allow`
+rule runs the command outside the sandbox whatever its arguments, while an
+unlisted command already runs inside it.
 
-The native prefix rules stay. shell-unwrap's hook binary only denies, and
-carries the denies the prefix rules miss. It lands
-in `hooks/shell-unwrap` beside a `shell-unwrap.json` that holds every deny
-rule as the source writes it, text and exact rules included, with the secret
-names and the policy, and runs as a
-`Bash` `PreToolUse` command in `config.toml`. It denies a call when any peeled
+The native prefix rules stay. shell-unwrap's binary lands in
+`hooks/shell-unwrap` beside a `shell-unwrap.json` that holds the command rules
+as the source writes them, the secret names, the policy, and Claude's
+permission set for its path rules. It runs as two `Bash` hooks in
+`config.toml`.
+
+The `PermissionRequest` hook answers the prompt Codex shows when a command
+must leave the sandbox. It approves a command when an allow rule covers every
+command in it for every value zsh may run it with and no ask or deny may
+match, and refuses a denied one with the rule's reason. For anything else, and
+when it cannot run, it prints nothing and Codex asks the user.
+
+The `PreToolUse` hook only denies, and carries the denies the prefix rules
+miss. It denies a call when any peeled
 spelling of a command inside it matches a deny: a wrapper with arguments
 (`timeout 5 …`), an option before the subcommand, a bundled or joined flag
 (`-fu`, `--method=POST`), or a command in a substitution; or when a deny

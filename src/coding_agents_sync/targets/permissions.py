@@ -74,24 +74,6 @@ def tool_patterns(
     )
 
 
-def external_directory_rules(
-    workspace: WorkspacePermissions,
-) -> list[tuple[str, list[str]]]:
-    """OpenCode's own `*: ask` default sits before its built-in allows (tool
-    output, tmp, config), so only a non-default decision is written over it.
-    """
-    return [
-        *([(workspace.unmatched, ["*"])] if workspace.unmatched != "ask" else []),
-        *(
-            (
-                decision,
-                [f"{directory}/**" for directory in getattr(workspace, decision)],
-            )
-            for decision in ("allow", "ask", "deny")
-        ),
-    ]
-
-
 def denied_paths(permissions: PermissionSource) -> tuple[str, ...]:
     """Secret paths plus every file below a denied workspace directory."""
     return (
@@ -113,18 +95,6 @@ def claude_path(pattern: str) -> str:
     return pattern
 
 
-def opencode_paths(pattern: str) -> tuple[str, ...]:
-    """OpenCode checks a file inside the session directory by its relative
-    path, which `**/x` (a regex needing a `/`) and an expanded `~/x` both miss,
-    so each pattern also lands in its relative spellings."""
-    if pattern.startswith("**/"):
-        return (pattern, pattern.removeprefix("**/"))
-    if pattern.startswith("~/"):
-        relative = pattern.removeprefix("~/")
-        return (pattern, f"**/{relative}", relative)
-    return (pattern,)
-
-
 def literal_directories(workspace: WorkspacePermissions) -> list[str]:
     return [
         directory
@@ -143,8 +113,6 @@ def unwrap_rules_file(
     manifest_root: Path,
     permissions: PermissionSource,
     claude_permissions: Mapping[str, Any] | None = None,
-    *,
-    asks: bool = True,
 ) -> OwnedFile:
     """The `shell-unwrap.json` at `path`: the command rules as written, which
     shell-unwrap matches against every command zsh will run; what it judges
@@ -153,8 +121,9 @@ def unwrap_rules_file(
     to do with a command it cannot judge only because of how it is written, and
     whether a command that would prompt is denied instead); and
     `claude_permissions`, a Claude `permissions` object whose path rules judge
-    redirects, for a host that has no Claude settings. Without `asks`, the deny
-    rules only. Empty parts are left out."""
+    redirects and file tools and whose WebFetch and WebSearch rules judge the
+    web tools, for a host that has no Claude settings. Empty parts are left
+    out."""
 
     def filled(part: Mapping[str, Any]) -> dict[str, Any]:
         return {key: value for key, value in part.items() if value}
@@ -165,9 +134,8 @@ def unwrap_rules_file(
             rule.model_dump(mode="json", exclude_defaults=True) for rule in bucket_rules
         ]
         for bucket, bucket_rules in commands.buckets
-        if asks or bucket == "deny"
     }
-    allowed = sorted({rule.command for rule in commands.allow}) if asks else []
+    allowed = sorted({rule.command for rule in commands.allow})
     document = filled(
         {
             "commands": filled(
@@ -177,7 +145,7 @@ def unwrap_rules_file(
                         {name: list(commands.option_tokens(name)) for name in allowed}
                     ),
                     "secret_names": list(permissions.secret_names),
-                    "unmatched": asks and permissions.unmatched == "allow" and "allow",
+                    "unmatched": permissions.unmatched == "allow" and "allow",
                 }
             ),
             "policy": filled(

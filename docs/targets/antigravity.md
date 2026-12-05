@@ -72,28 +72,39 @@ creates `mcp_config.json` empty, which the writer reads as an empty object.
 ## Permissions
 
 Antigravity resolves deny over ask over allow, as Claude does, and a
-`PreToolUse` hook can approve, ask, or deny a `run_command` call. So the
-command policy is shell-unwrap's hook, registered as `coding-agents` in
-`hooks.json`. The CLI loads it (`antigravity.command-policy`); the App reads
-the same root, but no probe drives the App. It reads the command rules as
-the source writes them, the policy, and Claude's permission set for its path
-rules from `hooks/shell-unwrap.json` (`claude.unwrap_policy_file`) and answers as Claude's hook does: an allow as `auto_approve`, which still yields to the user's own deny
-and ask rules, an ask as `force_ask`, which prompts past an allow rule or an
-"always allow" grant, and a deny with its reason. A command no rule decides
-gets `ask`, which an "always allow" grant still passes. A hook that fails
-blocks the call. No native `command(...)` rule is written.
+`PreToolUse` hook can approve, ask, or deny a tool call. So the command and
+file policy is shell-unwrap's hook, registered as `coding-agents` in
+`hooks.json` for `run_command` and the file tools. The CLI loads it
+(`antigravity.command-policy`); the App reads the same root, but no probe
+drives the App. It reads the command rules as the source writes them, the
+policy, and Claude's permission set for its path rules from
+`hooks/shell-unwrap.json` (`claude.unwrap_policy_file`) and answers as
+Claude's hook does: an allow as `auto_approve`, which still yields to the
+user's own deny and ask rules, an ask as `force_ask`, which prompts past an
+allow rule or an "always allow" grant, and a deny with its reason. A command
+or path no rule decides gets `ask`, which an "always allow" grant still
+passes. A hook that fails blocks the call. No native `command(...)` rule is
+written.
+
+The hook decides a call of the CLI's `read_file`, `write_file`, or
+`edit_file`, and of the App's `view_file`, `list_dir`, `find_by_name`,
+`grep_search`, `write_to_file`, `replace_file_content`, or
+`multi_replace_file_content`, by the path its argument names, with the Read
+and Edit rules Claude gets. `test_antigravity_permissions.py` drives the
+CLI's three; the App's names and arguments come from Antigravity's hooks
+reference, and no probe drives them. They hold globs, which Antigravity's own file rules do
+not: a rule's target there is an exact path or a directory covering what is
+below it. An undecided `read` or `edit` counts as `allow`.
 
 The CLI settings carry the rest; the App keeps its own preset:
 
-| Source | CLI setting |
+| Source | Where it lands |
 | --- | --- |
 | `unmatched` | `agentMode: ""`, Default mode: Auto lets a reviewer model approve commands, and `accept-edits` approves an edit past an ask rule. The hook asks for a command no rule allows; `sandbox` asks too, as on a target without a sandbox, and `allow` reaches the hook as `unmatched` in its command rules |
-| `tools.read`, `edit`, `write` | Default mode reads workspace files unasked and asks before each edit: an allowed edit is `write_file(.)`, the workspace, and a denied one `write_file(*)`; a read decision other than `allow` is `read_file(*)`. `edit` and `write` fold onto `write_file`, the stricter side winning |
+| `tools.read`, `edit`, `write` | the hook's path rules; a deny is also `read_file(*)` or `write_file(*)`. `edit` and `write` fold onto one decision, the stricter side winning |
 | `tools.webfetch` | `read_url(*)` with the decision |
-| `workspace.allow` | `write_file(<dir>)` allow, which also grants reading; `read_file` when edits are not allowed |
-| `workspace.ask` | `read_file(<dir>)` and `write_file(<dir>)` ask |
-| `workspace.edit_ask` | `write_file(<dir>)` ask; reads keep the allow |
-| `workspace.deny`, `secret_paths` | `read_file(<path>)` deny, which also denies writing |
+| `workspace.allow`, `ask`, `edit_ask` | the hook's path rules |
+| `workspace.deny`, `secret_paths` | the hook's path rules; an exact path or a directory is also a `read_file(<path>)` deny, which denies writing too, for a tool the hook does not know |
 | `secret_names` | the hook's deny rules |
 
 Antigravity also lets the agent write in the temp directory (`$TMPDIR`)
@@ -103,10 +114,6 @@ unasked, past an ask rule there.
 no rule denies, asks included, while deny rules and the hook's denies still
 hold; the probes pin `request-review`, the default, through `--settings`.
 
-A rule's target is an exact path or a directory covering what is below it,
-`~/` expanded to the home directory; Antigravity matches no glob there, so a
-`**/` or wildcard secret path needs `omit: [secret_paths]` and binds only
-through the hook's guards on shell commands (`antigravity.file-globs`).
 Web search has no permission action, so a `websearch` decision other than
 `allow` needs `omit: [tools]` (`antigravity.web-search-gate`).
 

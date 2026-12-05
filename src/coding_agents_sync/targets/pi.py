@@ -1,9 +1,11 @@
 """The Pi target, `~/.pi/agent`.
 
-Pi has no permission system or named agents of its own. The compiler installs
-`@gotgenes/pi-permission-system` and `@gotgenes/pi-subagents` as pinned Pi
-packages and writes the configuration they read, so both versions are the
-ones this lowering was checked against.
+Pi has no permission system or named agents of its own. shell-unwrap's
+extension decides shell commands and the file tools. The compiler installs
+`@gotgenes/pi-subagents` for agents, and `@gotgenes/pi-permission-system` only
+for an agent's own tool denials and for MCP tool decisions, as pinned Pi
+packages with the configuration they read, so both versions are the ones this
+lowering was checked against.
 """
 
 from collections.abc import Mapping
@@ -20,19 +22,19 @@ from ..sources import (
     AgentTool,
     Decision,
     McpServerSource,
-    PermissionSource,
     PermissionTool,
     SkillSource,
     SourceBundle,
     StrictModel,
 )
-from .claude import unwrap_policy_file
+from .claude import permission_values
 from .permissions import (
     UNWRAP_NAME,
     UNWRAP_RULES,
     UNWRAP_SOURCE,
-    denied_paths,
+    claude_path,
     unwrap_binary,
+    unwrap_rules_file,
 )
 from .support import (
     Emitter,
@@ -53,13 +55,6 @@ PERMISSION_CONFIG = Path("extensions") / "pi-permission-system" / "config.json"
 # the package and a pi-autoformat patch configures it.
 AUTOFORMAT_CONFIG = Path("extensions") / "pi-autoformat" / "config.json"
 
-# Each portable tool class and the Pi tools that read or write files for it.
-# Unlike Claude and OpenCode, Pi gates `write` apart from `edit`.
-PI_TOOL_SURFACES: dict[PermissionTool, tuple[str, ...]] = {
-    "read": ("read", "grep", "find", "ls"),
-    "edit": ("edit",),
-    "write": ("write",),
-}
 # A child of @gotgenes/pi-subagents receives only the tools its file names, so
 # an agent without native `tools` names the built-ins and every MCP tool, which
 # is what an agent inherits on the other targets.
@@ -128,18 +123,39 @@ def pi_skill(
     return portable_skill("pi", PiSkillNative, skill, root)
 
 
-# The permission system matches a command's text, so it misses a wrapped,
-# quoted, or looped command. It therefore allows every `bash` call, and
-# shell-unwrap's extension, which Pi discovers by its directory, decides each
-# one with the binary and the rules beside it: it lets the command run, blocks
-# it with the reason, or asks the user. It blocks when the binary cannot run.
+# shell-unwrap's extension, which Pi discovers by its directory, is the whole
+# policy for `bash` and for the built-in file tools (`read`, `grep`, `find`,
+# `ls`, `edit`, `write`): it decides each call with the binary and the rules
+# beside it, lets it run, blocks it with the reason, or asks the user. It
+# blocks when the binary cannot run. The rules are Claude's permission set,
+# whose Edit rules cover every tool that writes, so `write` folds onto `edit`
+# as it does on Claude.
 UNWRAP_EXTENSION = UNWRAP_SOURCE / "dist/pi/index.js"
 UNWRAP_ROOT = Path("extensions/shell-unwrap")
 
 
 def _unwrap_extension(
-    root: Path, sources: SourceBundle, tools: Mapping[PermissionTool, Decision]
+    root: Path,
+    sources: SourceBundle,
+    tools: Mapping[PermissionTool, Decision],
+    readable: list[Path],
 ) -> list[OwnedFile]:
+    """The extension, its binary, and its rules. `readable` are the
+    directories Pi itself reads with the `read` tool, such as a skill's files,
+    which no source rule covers."""
+    permissions = sources.permissions
+    assert permissions is not None
+    rules = {
+        pointer[1]: value
+        for pointer, value in permission_values(
+            sources, tools, {"allow": [], "ask": [], "deny": []}
+        )
+        if pointer[0] == "permissions"
+    }
+    rules["allow"] = [
+        *rules.get("allow", []),
+        *(f"Read({claude_path(path.as_posix())}/**)" for path in readable),
+    ]
     directory = root / UNWRAP_ROOT
     return [
         OwnedFile(
@@ -149,48 +165,23 @@ def _unwrap_extension(
             structured=False,
         ),
         unwrap_binary(directory / UNWRAP_NAME, root),
-        unwrap_policy_file(directory / UNWRAP_RULES, root, sources, tools),
+        unwrap_rules_file(directory / UNWRAP_RULES, root, permissions, rules),
     ]
 
 
-def _directory_rules(permissions: PermissionSource) -> dict[str, str]:
-    """A directory pattern matches only the directory itself, so each root
-    also lands with the `/*` that reaches every file below it."""
-    workspace = permissions.workspace
-    rules = {"*": workspace.unmatched}
-    for decision in ("allow", "ask", "deny"):
-        for directory in getattr(workspace, decision):
-            rules[directory] = decision
-            rules[f"{directory}/*"] = decision
-    return rules
+def _permission_policy(servers: Servers) -> dict[str, Any]:
+    """The permission system's `permission` map, which here only carries MCP
+    tool decisions and backs an agent's own `permission:` entries.
 
-
-def _permission_policy(
-    permissions: PermissionSource | None, servers: Servers
-) -> dict[str, Any]:
-    """Each surface of the permission system's `permission` map.
-
-    `*` keeps Pi's own default for every tool no portable field decides. A
-    missing `bash` map would inherit it with a startup warning, so it is
-    always written; shell-unwrap's extension decides each command.
+    shell-unwrap's extension decides `bash` and the file tools, so every
+    surface allows. A missing `bash` map would inherit `*` with a startup
+    warning, so it is always written.
     """
-    policy: dict[str, Any] = {"*": "allow", "bash": {"*": "allow"}}
-    if permissions:
-        for tool, surfaces in PI_TOOL_SURFACES.items():
-            if decision := permissions.tools.get(tool):
-                policy.update(dict.fromkeys(surfaces, decision))
-        # A per-tool map takes path patterns, where a trailing `*` reaches
-        # every file below the directory.
-        if edit_ask := permissions.workspace.edit_ask:
-            for surface in ("edit", "write"):
-                policy[surface] = {
-                    "*": policy.get(surface, "allow"),
-                    **{f"{directory}/*": "ask" for directory in edit_ask},
-                }
-        # `path` gates every file tool and every path a command names.
-        if denied := denied_paths(permissions):
-            policy["path"] = {"*": "allow", **dict.fromkeys(denied, "deny")}
-        policy["external_directory"] = _directory_rules(permissions)
+    policy: dict[str, Any] = {
+        "*": "allow",
+        "bash": {"*": "allow"},
+        "external_directory": "allow",
+    }
     if mcp := {
         f"{server}:{tool}": decision
         for server, tool, decision in mcp_tool_decisions(servers)
@@ -275,11 +266,17 @@ def compile_pi(ctx: SyncContext, sources: SourceBundle) -> Plan:
     permissions = sources.permissions
     if permissions:
         em.resolve([permissions])
-        em.files += _unwrap_extension(root, sources, permissions.tools)
+        readable = [root / "skills", root / "npm"]
+        if has_shared_skills:
+            readable.append(shared_skills_root(ctx.home))
+        em.files += _unwrap_extension(
+            root, sources, em.folded_tools(permissions), readable
+        )
     servers = em.mcp_servers(sources)
+    # The permission system is installed only for what the extension cannot
+    # see: which agent calls a tool, and MCP tools.
     gated = bool(
-        permissions
-        or any(item.source.deny for item in agents)
+        any(item.source.deny or item.native.permission for item in agents)
         or any(server.tools for server, _ in servers)
     )
     for server, fields in servers:
@@ -290,14 +287,7 @@ def compile_pi(ctx: SyncContext, sources: SourceBundle) -> Plan:
     ]:
         em.set("pi", ("packages",), packages)
     if gated:
-        em.set_each(
-            "pi-permissions", ("permission",), _permission_policy(permissions, servers)
-        )
-        # The permission system auto-allows reads below Pi's own directories
-        # only, so the shared skills directory joins them.
-        if has_shared_skills:
-            shared = shared_skills_root(ctx.home).relative_to(ctx.home).as_posix()
-            em.set("pi-permissions", ("piInfrastructureReadPaths",), [f"~/{shared}"])
+        em.set_each("pi-permissions", ("permission",), _permission_policy(servers))
     # Command policy has one writer.
     for operation in em.patches["pi-permissions"].operations:
         if touches(operation.pointer, ("permission", "bash")):

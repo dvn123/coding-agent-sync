@@ -289,6 +289,29 @@ def shell_unwrap_judgments(home: Path, commands: Iterable[str]) -> dict[str, Any
     }
 
 
+def opencode_file_judgments(home: Path, files: dict[str, bool]) -> dict[str, str]:
+    """The installed OpenCode binary's decision for a tool that reads each
+    path, or writes it where its value is true, in a session at
+    `<home>/project`. A `~/` path is the home the rules were compiled for."""
+    binary = home / ".config/opencode" / UNWRAP_NAME
+    request = {"cwd": str(home / "project")}
+    return {
+        path: json.loads(
+            subprocess.run(
+                [str(binary), "judge"],
+                input=json.dumps(
+                    {**request, "files": [{"path": path, "write": write}]}
+                ),
+                env={**os.environ, "HOME": str(home)},
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout
+        )["decision"]
+        for path, write in files.items()
+    }
+
+
 def codex_ask_warning(rules: str) -> str:
     return (
         "Warning: Codex prefix rules cannot hold a text predicate or an exact "
@@ -1012,6 +1035,81 @@ class ModelPolicyTests(SyncCase):
             },
         )
 
+    def test_antigravity_hook_decides_file_tools_by_the_path_rules(self) -> None:
+        """Antigravity's own file rules hold no glob, so the hook judges each
+        file tool's call; a deny whose path is exact or a directory also lands
+        as a native rule, for a tool the hook does not know."""
+        config_root, home = self.new_roots()
+        write_permissions(
+            config_root,
+            secret_paths=["**/.env", "~/.aws/credentials"],
+            workspace={"allow": ["~/shared"], "edit_ask": ["~/shared/locked"]},
+        )
+
+        run_sync(config_root=config_root, home=home)
+
+        settings = load_json(home / ".gemini/antigravity-cli/settings.json")
+        self.assertEqual(
+            settings["permissions"],
+            {
+                "allow": ["read_url(*)"],
+                "deny": [f"read_file({home.as_posix()}/.aws/credentials)"],
+            },
+        )
+        hooks = load_json(home / ".gemini/config/hooks.json")
+        (hook,) = hooks["coding-agents"]["PreToolUse"]
+        work = home / "work"
+        work.mkdir()
+
+        def decision(name: str, argument: str, path: str) -> str:
+            self.assertRegex(name, f"^({hook['matcher']})$")
+            event = {
+                "toolCall": {"name": name, "args": {argument: path}},
+                "cwd": str(work),
+            }
+            output = subprocess.run(
+                hook["hooks"][0]["command"],
+                shell=True,
+                input=json.dumps(event),
+                env={**os.environ, "HOME": str(home)},
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout
+            return json.loads(output)["decision"]
+
+        shared = home.as_posix() + "/shared"
+        self.assertEqual(
+            {
+                "read in the workspace": decision("read_file", "Path", "a.txt"),
+                "edit in the workspace": decision(
+                    "write_to_file", "TargetFile", "a.txt"
+                ),
+                "read a glob secret": decision("read_file", "Path", "x/.env"),
+                "search a glob secret": decision("grep_search", "SearchPath", ".env"),
+                "edit an allowed directory": decision(
+                    "replace_file_content", "TargetFile", f"{shared}/a.txt"
+                ),
+                "edit an edit-ask directory": decision(
+                    "write_to_file", "TargetFile", f"{shared}/locked/a.txt"
+                ),
+                "read an edit-ask directory": decision(
+                    "list_dir", "DirectoryPath", f"{shared}/locked"
+                ),
+                "read elsewhere": decision("view_file", "AbsolutePath", "/etc/hosts"),
+            },
+            {
+                "read in the workspace": "auto_approve",
+                "edit in the workspace": "auto_approve",
+                "read a glob secret": "deny",
+                "search a glob secret": "deny",
+                "edit an allowed directory": "auto_approve",
+                "edit an edit-ask directory": "force_ask",
+                "read an edit-ask directory": "auto_approve",
+                "read elsewhere": "ask",
+            },
+        )
+
 
 class NativeOwnershipTests(SyncCase):
     """A generated list owns its own entries; tool-added entries survive."""
@@ -1057,7 +1155,10 @@ class NativeOwnershipTests(SyncCase):
         generated = load_json(config_path)
         self.assertEqual(
             generated.pop("permissions"),
-            [{"action": "shell", "resource": "*", "effect": "ask"}],
+            [
+                {"action": action, "resource": "*", "effect": "ask"}
+                for action in ("shell", "read", "edit")
+            ],
         )
         self.assertEqual(
             generated,
@@ -1321,7 +1422,6 @@ class PermissionProjectionTests(SyncCase):
 
         opencode_root = home / ".config/opencode"
         pi_root = home / ".pi/agent/extensions/shell-unwrap"
-        pi = load_json(home / ".pi/agent/extensions/pi-permission-system/config.json")
         self.assertEqual(
             [
                 rule
@@ -1330,7 +1430,13 @@ class PermissionProjectionTests(SyncCase):
             ],
             [{"action": "shell", "resource": "*", "effect": "ask"}],
         )
-        self.assertEqual(pi["permission"]["bash"], {"*": "allow"})
+        # Nothing here needs Pi's permission package.
+        self.assertFalse((home / ".pi/agent/extensions/pi-permission-system").exists())
+        # Pi reads its skills and packages with the `read` tool.
+        pi_reads = [
+            f"Read(/{home.as_posix()}/.pi/agent/{name}/**)"
+            for name in ("skills", "npm")
+        ]
         for directory, plugin_name, plugin in (
             (opencode_root, "plugins/shell-unwrap.js", UNWRAP_PLUGIN),
             (pi_root, "index.js", UNWRAP_EXTENSION),
@@ -1343,9 +1449,10 @@ class PermissionProjectionTests(SyncCase):
                 self.assertEqual(binary.read_bytes(), unwrap_binary_path().read_bytes())
                 self.assertTrue(os.access(binary, os.X_OK))
                 document = load_json(directory / "shell-unwrap.json")
-                self.assertEqual(
-                    document["permissions"], claude_settings(home)["permissions"]
-                )
+                expected = claude_settings(home)["permissions"]
+                if directory == pi_root:
+                    expected = {**expected, "allow": [*expected["allow"], *pi_reads]}
+                self.assertEqual(document["permissions"], expected)
                 self.assertEqual(
                     document["commands"],
                     load_json(home / ".claude/shell-unwrap.json")["commands"],
@@ -1517,10 +1624,17 @@ class PermissionProjectionTests(SyncCase):
 
         run_sync(config_root=config_root, home=home)
 
-        # No `*`: OpenCode's own ask default precedes its built-in allows.
+        # No rule: OpenCode's own ask default and built-in allows stand where
+        # the plugin does not decide. It decides each directory OpenCode
+        # names as `<directory>/*`.
         self.assertEqual(
-            opencode_rules(opencode_config(home), "external_directory"),
-            {"~/Developer/**": "allow", "~/.ssh/**": "deny"},
+            opencode_rules(opencode_config(home), "external_directory"), {}
+        )
+        self.assertEqual(
+            opencode_file_judgments(
+                home, {"~/Developer/*": False, "~/.ssh/*": False, "/srv/*": False}
+            ),
+            {"~/Developer/*": "allow", "~/.ssh/*": "deny", "/srv/*": "ask"},
         )
         claude = claude_settings(home)
         self.assertIn("Bash(*EXAMPLE_TOKEN*)", claude["permissions"]["deny"])
@@ -1603,18 +1717,28 @@ class PermissionProjectionTests(SyncCase):
             },
         )
 
+        # OpenCode's read and edit rules only ask; its plugin decides each
+        # file by the same path rules, however OpenCode spells the path.
+        self.assertEqual(opencode_rules(opencode_config(home), "read"), {"*": "ask"})
         self.assertEqual(
-            opencode_rules(opencode_config(home), "read"),
+            opencode_file_judgments(
+                home,
+                {
+                    "src/a.txt": False,
+                    ".env": False,
+                    "nested/.env": False,
+                    "~/Developer/other/.env": False,
+                    "~/.aws/credentials": False,
+                    "~/.ssh/id_ed25519": False,
+                },
+            ),
             {
-                "*": "allow",
-                "**/.env": "deny",
+                "src/a.txt": "allow",
                 ".env": "deny",
+                "nested/.env": "deny",
+                "~/Developer/other/.env": "deny",
                 "~/.aws/credentials": "deny",
-                "**/.aws/credentials": "deny",
-                ".aws/credentials": "deny",
-                "~/.ssh/**": "deny",
-                "**/.ssh/**": "deny",
-                ".ssh/**": "deny",
+                "~/.ssh/id_ed25519": "deny",
             },
         )
 
@@ -1622,7 +1746,8 @@ class PermissionProjectionTests(SyncCase):
         """A Windows directory outside the home is spelled `C:/x`, which Claude
         matches in its POSIX form `//c/x`; an unmatched `allow` opens every
         directory except the denied ones, and an `ask` directory asks on Claude
-        only."""
+        and, through its plugin, on OpenCode, whose only native rule is the
+        allow of every directory."""
         rows = (
             (
                 "windows drive directories",
@@ -1633,7 +1758,7 @@ class PermissionProjectionTests(SyncCase):
                     "deny": ["Read(//d/vault/**)", "Edit(//d/vault/**)"],
                     "additionalDirectories": ["C:/mise"],
                 },
-                {"C:/mise/**": "allow", "D:/vault/**": "deny"},
+                {},
                 {"C:/mise": "write", "D:/vault": "deny"},
             ),
             (
@@ -1644,7 +1769,7 @@ class PermissionProjectionTests(SyncCase):
                     "ask": [],
                     "deny": ["Read(~/.ssh/**)", "Edit(~/.ssh/**)"],
                 },
-                {"*": "allow", "~/.ssh/**": "deny"},
+                {"*": "allow"},
                 {":root": "write", "~/.ssh": "deny"},
             ),
             (
@@ -1654,7 +1779,7 @@ class PermissionProjectionTests(SyncCase):
                     "allow": ["Edit(**)", "Read(**)", "Read(//**)", "Edit(//**)"],
                     "ask": ["Read(~/review/**)", "Edit(~/review/**)"],
                 },
-                {"*": "allow", "~/review/**": "ask"},
+                {"*": "allow"},
                 {":root": "write"},
             ),
         )
@@ -1700,19 +1825,16 @@ class PermissionProjectionTests(SyncCase):
         self.assertIn("Edit(~/.claude/**)", claude["allow"])
         self.assertEqual(claude["ask"], ["Edit(~/.claude/skills/**)"])
         self.assertEqual(claude["additionalDirectories"], ["~/.claude"])
-        opencode = opencode_config(home)
+        self.assertEqual(opencode_rules(opencode_config(home), "edit"), {"*": "ask"})
         self.assertEqual(
-            opencode_rules(opencode, "edit"),
-            {
-                "*": "allow",
-                "~/.claude/skills/**": "ask",
-                "**/.claude/skills/**": "ask",
-                ".claude/skills/**": "ask",
-            },
+            opencode_file_judgments(
+                home, {"~/.claude/a.md": True, "~/.claude/skills/a/SKILL.md": True}
+            ),
+            {"~/.claude/a.md": "allow", "~/.claude/skills/a/SKILL.md": "ask"},
         )
         self.assertEqual(
-            opencode_rules(opencode, "external_directory"),
-            {"~/.claude/**": "allow"},
+            opencode_file_judgments(home, {"~/.claude/skills/a/SKILL.md": False}),
+            {"~/.claude/skills/a/SKILL.md": "allow"},
         )
         filesystem = tomllib.loads((home / ".codex/config.toml").read_text())[
             "permissions"
@@ -1724,37 +1846,43 @@ class PermissionProjectionTests(SyncCase):
             },
             {"~/.claude": "write", "~/.claude/skills": "read"},
         )
-        pi = load_json(home / ".pi/agent/extensions/pi-permission-system/config.json")
-        for surface in ("edit", "write"):
-            self.assertEqual(
-                pi["permission"][surface],
-                {"*": "allow", "~/.claude/skills/*": "ask"},
-            )
+        self.assertEqual(
+            pi_file_judgments(
+                home,
+                {
+                    ("~/.claude/skills/x/SKILL.md", True): "ask",
+                    ("~/.claude/skills/x/SKILL.md", False): "allow",
+                    ("~/.claude/settings.json", True): "allow",
+                },
+            ),
+            {},
+        )
 
     def test_tool_decisions_fold_onto_each_targets_gates(self) -> None:
         """Write(**) parses on Claude but never matches, and OpenCode's write
         tool asks for `edit`, so both targets fold `write` onto `edit` and keep
-        the stricter decision."""
+        the stricter decision. OpenCode's plugin gives it for an edit; with no
+        decision, an edit asks."""
         rows = (
             (
                 "edit and write allowed",
                 {"edit": "allow", "write": "allow"},
                 {"allow": ["Edit(**)"], "ask": []},
-                {"*": "allow"},
+                "allow",
                 None,
             ),
             (
                 "edit allowed and write denied",
                 {"edit": "allow", "write": "deny"},
                 {"allow": [], "ask": [], "deny": ["Edit(**)"]},
-                {"*": "deny"},
+                "deny",
                 None,
             ),
             (
                 "web search denied",
                 {"websearch": "deny"},
                 {"allow": [], "ask": [], "deny": ["WebSearch(*)"]},
-                {},
+                "ask",
                 "disabled",
             ),
         )
@@ -1767,8 +1895,12 @@ class PermissionProjectionTests(SyncCase):
 
                 config = opencode_config(home)
                 self.assertEqual(claude_settings(home)["permissions"], claude)
-                self.assertEqual(opencode_rules(config, "edit"), opencode_edit)
+                self.assertEqual(opencode_rules(config, "edit"), {"*": "ask"})
                 self.assertEqual(opencode_rules(config, "write"), {})
+                self.assertEqual(
+                    opencode_file_judgments(home, {"src/a.py": True}),
+                    {"src/a.py": opencode_edit},
+                )
                 codex = tomllib.loads((home / ".codex/config.toml").read_text())
                 self.assertEqual(codex.get("web_search"), codex_web_search)
 
@@ -1829,11 +1961,9 @@ class PermissionProjectionTests(SyncCase):
             with self.subTest(absent=absent):
                 self.assertNotIn(f'"{absent}"', codex_rules)
         self.assertNotIn("Codex prefix rules", stderr.getvalue())
-        guards = load_json(home / ".codex/hooks/shell-unwrap.json")["commands"]
-        self.assertEqual(set(guards), {"deny", "secret_names"})
         self.assertEqual(
-            guards["deny"],
-            load_json(home / ".claude/shell-unwrap.json")["commands"]["deny"],
+            load_json(home / ".codex/hooks/shell-unwrap.json")["commands"],
+            load_json(home / ".claude/shell-unwrap.json")["commands"],
         )
         config = tomllib.loads((home / ".codex/config.toml").read_text())
         (hook,) = config["hooks"]["PreToolUse"]
@@ -1841,6 +1971,25 @@ class PermissionProjectionTests(SyncCase):
         script = home / ".codex/hooks" / UNWRAP_NAME
         self.assertIn(f"{script} codex", hook["hooks"][0]["command"])
         self.assertIn('"permissionDecision": "deny"', hook["hooks"][0]["command"])
+        # The deployed PermissionRequest hook, run as Codex runs it, approves
+        # an allowed command that must leave the sandbox and leaves an ask
+        # to Codex's prompt.
+        (request,) = config["hooks"]["PermissionRequest"]
+        answers = {
+            command: subprocess.run(
+                request["hooks"][0]["command"],
+                shell=True,
+                input=json.dumps(
+                    {"tool_name": "Bash", "tool_input": {"command": command}}
+                ),
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout
+            for command in ("git status", "rmdir build")
+        }
+        self.assertIn('"behavior":"allow"', answers["git status"])
+        self.assertEqual(answers["rmdir build"], "")
         self.assertEqual(script.read_bytes(), unwrap_binary_path().read_bytes())
         self.assertTrue(os.access(script, os.X_OK))
 
@@ -2057,7 +2206,7 @@ class PermissionProjectionTests(SyncCase):
                     lambda home: opencode_rules(
                         opencode_config(home), "external_directory"
                     ),
-                    {"~/Developer/**": "allow", "~/.netrc": decision},
+                    {"~/.netrc": decision},
                 )
                 for decision in ("deny", "allow")
             ),
@@ -2865,13 +3014,42 @@ class NativePreservationTests(SyncCase):
         self.assertNotIn("statusLine", claude)
 
 
+def pi_file_judgments(
+    home: Path, expected: dict[tuple[str, bool], str]
+) -> dict[tuple[str, bool], str]:
+    """The `(path, write)` accesses the installed Pi binary judges otherwise
+    than `expected`, each with its decision, from a project directory in
+    `home`."""
+    binary = home / ".pi/agent/extensions/shell-unwrap" / UNWRAP_NAME
+    project = home / "project"
+    project.mkdir(exist_ok=True)
+    wrong = {}
+    for (path, write_), decision in expected.items():
+        request = {"files": [{"path": path, "write": write_}], "cwd": str(project)}
+        verdict = json.loads(
+            subprocess.run(
+                [str(binary), "judge"],
+                input=json.dumps(request),
+                # The home the rules were compiled for.
+                env={**os.environ, "HOME": str(home)},
+                capture_output=True,
+                text=True,
+                check=True,
+            ).stdout
+        )
+        if verdict["decision"] != decision:
+            wrong[path, write_] = verdict["decision"]
+    return wrong
+
+
 class PiTargetTests(SyncCase):
     def pi_permissions(self, home: Path) -> Any:
         return load_json(home / ".pi/agent/extensions/pi-permission-system/config.json")
 
-    def test_policy_lowers_to_the_permission_systems_surfaces(self) -> None:
-        """Pi gates `write` apart from `edit`; shell-unwrap's extension decides
-        every shell command, so the `bash` map allows them all."""
+    def test_the_extension_decides_file_tools_and_the_package_only_mcp(self) -> None:
+        """shell-unwrap's extension decides shell commands and the file tools
+        by Claude's permission set, where `write` folds onto `edit`; the
+        permission package carries the MCP tool decision alone."""
         config_root, home = self.new_roots()
         write_permissions(
             config_root,
@@ -2892,29 +3070,35 @@ class PiTargetTests(SyncCase):
 
         run_sync(config_root=config_root, home=home)
 
-        config = self.pi_permissions(home)
-        permission = config["permission"]
-        self.assertEqual(permission["bash"], {"*": "allow"})
         self.assertEqual(
-            {tool: permission[tool] for tool in ("read", "grep", "edit", "write")},
-            {"read": "allow", "grep": "allow", "edit": "allow", "write": "ask"},
+            pi_file_judgments(
+                home,
+                {
+                    ("notes.txt", False): "allow",
+                    ("notes.txt", True): "ask",
+                    ("nested/.env", False): "deny",
+                    ("~/.ssh/id_ed25519", False): "deny",
+                    ("~/Developer/repo/a.py", False): "allow",
+                    ("/etc/hosts", False): "ask",
+                    # What Pi itself reads with the `read` tool.
+                    ("~/.agents/skills/shared/SKILL.md", False): "allow",
+                    ("~/.pi/agent/skills/local/SKILL.md", False): "allow",
+                    ("~/.pi/agent/auth.json", False): "ask",
+                },
+            ),
+            {},
         )
         self.assertEqual(
-            permission["path"],
-            {"*": "allow", "**/.env": "deny", "~/.ssh/**": "deny"},
-        )
-        self.assertEqual(
-            permission["external_directory"],
+            self.pi_permissions(home),
             {
-                "*": "ask",
-                "~/Developer": "allow",
-                "~/Developer/*": "allow",
-                "~/.ssh": "deny",
-                "~/.ssh/*": "deny",
+                "permission": {
+                    "*": "allow",
+                    "bash": {"*": "allow"},
+                    "external_directory": "allow",
+                    "mcp": {"browser:click": "ask"},
+                }
             },
         )
-        self.assertEqual(permission["mcp"], {"browser:click": "ask"})
-        self.assertEqual(config["piInfrastructureReadPaths"], ["~/.agents/skills"])
         self.assertEqual(
             load_json(home / ".pi/agent/mcp.json")["mcpServers"]["browser"],
             {"command": "browser-mcp", "description": "A browser."},
@@ -2944,7 +3128,7 @@ class PiTargetTests(SyncCase):
 
         self.assertEqual(
             self.pi_permissions(home)["permission"],
-            {"*": "allow", "bash": {"*": "allow"}},
+            {"*": "allow", "bash": {"*": "allow"}, "external_directory": "allow"},
         )
         self.assertEqual(
             load_json(home / ".pi/agent/settings.json")["packages"],
@@ -2981,10 +3165,7 @@ class PiTargetTests(SyncCase):
 
         self.assertEqual(
             load_json(home / ".pi/agent/settings.json")["packages"],
-            [
-                "npm:@gotgenes/pi-permission-system@46.1.0",
-                "npm:@gotgenes/pi-autoformat@5.1.11",
-            ],
+            ["npm:@gotgenes/pi-autoformat@5.1.11"],
         )
         self.assertEqual(
             load_json(home / ".pi/agent/extensions/pi-autoformat/config.json"),

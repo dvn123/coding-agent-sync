@@ -1,5 +1,26 @@
 {
   "commands": {
+    "allow": [
+      {
+        "command": "fixture-tool",
+        "subcommand": [
+          "status"
+        ]
+      }
+    ],
+    "ask": [
+      {
+        "command": "fixture-tool",
+        "subcommand": [
+          "publish"
+        ],
+        "tail": [
+          [
+            "--public"
+          ]
+        ]
+      }
+    ],
     "deny": [
       {
         "command": "fixture-tool",
@@ -9,8 +30,33 @@
         ]
       }
     ],
+    "options": {
+      "fixture-tool": [
+        "-C"
+      ]
+    },
     "secret_names": [
       "FIXTURE_TOKEN"
+    ]
+  },
+  "permissions": {
+    "additionalDirectories": [
+      "~/fixture-shared"
+    ],
+    "allow": [
+      "Read(**)",
+      "WebFetch(*)"
+    ],
+    "ask": [
+      "WebSearch(*)",
+      "Read(//tmp/fixture-review/**)",
+      "Edit(//tmp/fixture-review/**)"
+    ],
+    "deny": [
+      "Bash(*FIXTURE_TOKEN*)",
+      "Read(//**/.env)",
+      "Edit(//**/.env)",
+      "Edit(**)"
     ]
   },
   "policy": {

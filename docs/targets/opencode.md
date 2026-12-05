@@ -14,7 +14,7 @@ it has moved to one, and the rest still passes through that migration.
 | Command | `<home>/.config/opencode/commands/<source-file>.md` |
 | Agent | `<home>/.config/opencode/agents/<source-file>.md` |
 | Permissions | owned native `/permissions` rule list in `opencode.json` |
-| Permissions | `<home>/.config/opencode/plugins/shell-unwrap.js`, the bundled plugin that decides every shell command, `<home>/.config/opencode/shell-unwrap`, the binary it asks, and `<home>/.config/opencode/shell-unwrap.json`, the rules beside it |
+| Permissions | `<home>/.config/opencode/plugins/shell-unwrap.js`, the bundled plugin that decides every shell command, read, and edit, `<home>/.config/opencode/shell-unwrap`, the binary it asks, and `<home>/.config/opencode/shell-unwrap.json`, the rules beside it |
 
 The compiler owns only its glob in `instructions`; other entries, hand-written
 or added with a patch `extend`, sit beside it. Rules have no
@@ -34,9 +34,9 @@ canonical output.
 
 Permissions land as one ordered `/permissions` list of `{action, resource,
 effect}` rules. OpenCode appends it after every agent's built-in rules and
-applies the last match, so each action's catch-all precedes its narrower
-rules. The `shell` action has the one rule `shell * ask`. The `edit` action
-also gates the write and patch tools. A patch may not touch the V1 `/permission` map, which
+applies the last match. The `shell`, `read`, and `edit` actions each have the
+one rule `* ask`. The `edit` action also gates the write and patch tools. A
+patch may not touch the V1 `/permission` map, which
 OpenCode applies ahead of the native list, and may extend `/permissions` with
 any rule except one whose action matches `shell`, since command policy has one
 writer.
@@ -63,21 +63,32 @@ once, in shell-unwrap's Go binary, which the Claude, Codex, and Antigravity
 hooks and the Pi extension share, and the audit asks it for its spellings. The
 `opencode.unwrap` live scenarios run OpenCode on the compiled output.
 
-File permissions are checked by path relative to the session directory for
-files inside it and by absolute path otherwise, and the matcher's `**/` needs
-a `/`, so each denied path also lands in its relative spellings: `**/.env`
-adds `.env`, and `~/.aws/credentials` adds `**/.aws/credentials` and
-`.aws/credentials`. Each `workspace.edit_ask` directory lands the same way as
-an `edit` ask between the catch-all and the denies. `external_directory` receives `workspace.allow`, `.ask`,
-and `.deny`, and a `*` entry only for `workspace.unmatched: allow`: OpenCode's
-own `*: ask` default sits before its built-in allows for tool output, tmp,
-and config, and a written `*` would land after them.
+OpenCode checks a file by its path relative to the session directory when it
+is inside it and by its absolute path otherwise, so a native path rule needs
+several spellings. The plugin therefore also answers every `read`, `edit`, and
+`external_directory` evaluation, with the binary's decision for the files
+under the path rules: the file tool decisions, `secret_paths`, and the
+`workspace` directories. It resolves a relative path against the session
+directory, and reads `<directory>/*`, OpenCode's name for an external
+directory, as a file in it. An allow or a deny decides the evaluation, the
+deny with the rule that made it. An ask leaves OpenCode's own effect: the
+`* ask` of `read` and `edit`, the `*: ask` default and built-in allows (tool
+output, tmp, config) of `external_directory`, or the allow of a later rule of
+an agent, a session, a patch, or an approval the user saved. Without the
+plugin every read and edit asks, and when the binary cannot run the plugin
+denies them. `external_directory` gets a native rule only for
+`workspace.unmatched: allow`, as `* allow`: a command OpenCode cannot analyze
+asks for the resource `*`, which no path rule can judge. A path on another
+machine (`name:/path`, with OpenCode's `machines` flag) is not judged and
+keeps OpenCode's effect. With that flag a session's working directory can also
+move away from the location the plugin resolves relative paths against.
+`webfetch` and `websearch` keep their native `*` rules.
 
 `patches/opencode.yaml` targets
 `<home>/.config/opencode/opencode.json`. Patches preserve unnamed fields and
 may contribute to a generated pointer where the contribution does not clash,
-including overlaying read, edit, or external-directory maps. They cannot
-contribute command policy. Raw files below `target-config/opencode/raw/`
+including adding read, edit, or external-directory rules, which stand where
+the path rules do not deny. They cannot contribute command policy. Raw files below `target-config/opencode/raw/`
 mirror below the OpenCode root; `opencode.json` is reserved for pointer
 reconciliation.
 

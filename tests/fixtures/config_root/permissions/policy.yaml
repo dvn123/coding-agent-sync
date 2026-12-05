@@ -19,7 +19,6 @@ secret_names:
 targets:
   antigravity:
     omit:
-      - secret_paths
       - tools
   codex:
     omit:

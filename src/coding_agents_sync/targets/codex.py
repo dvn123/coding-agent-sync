@@ -17,13 +17,14 @@ from ..sources import (
     SourceBundle,
     StrictModel,
 )
+from .claude import unwrap_policy_file
 from .permissions import (
     UNWRAP_HOOK_PATH,
+    fold_edit_write,
     literal_directories,
     pre_tool_hook,
     unwrap_binary,
     unwrap_command,
-    unwrap_rules_file,
     unwrap_unavailable,
 )
 from .support import (
@@ -334,22 +335,33 @@ def _command_rules(
 # hook denies when it cannot run, so the guards fail closed.
 # Codex runs it only once the user trusts it in `/hooks`. The deny stands in
 # for an ask, so with approval policy `never` a hook that cannot run passes.
-def _unwrap_hook(em: Emitter, permissions: PermissionSource) -> None:
-    """The hook and its deny rules, or nothing when no command is denied."""
-    if not (permissions.commands.deny or permissions.secret_names):
-        return
+#
+# An allow has no prefix form either: a Codex allow rule runs the command
+# outside the sandbox, whatever its arguments. So Codex asks the user whenever
+# an allowed command must leave the sandbox. shell-unwrap's PermissionRequest
+# hook answers that prompt where the rules are certain: it approves a command
+# an allow covers for every value, and refuses a denied one with the reason.
+# Anything else, a hook that cannot run included, leaves Codex to ask.
+def _unwrap_hook(em: Emitter, sources: SourceBundle) -> None:
+    """Both hooks, beside the binary and the rules they read."""
+    permissions = sources.permissions
+    assert permissions is not None
     script = em.root / UNWRAP_HOOK_PATH
-    rules = unwrap_rules_file(
-        script.with_suffix(".json"), em.root, permissions, asks=False
+    binary = shlex.quote(script.as_posix())
+    tools, _ = fold_edit_write(permissions.tools, "Codex")
+    em.files += [
+        unwrap_binary(script, em.root),
+        unwrap_policy_file(script.with_suffix(".json"), em.root, sources, tools),
+    ]
+    deny = unwrap_command(
+        binary, "codex", unwrap_unavailable("deny"), silent_in_bypass=True
     )
-    command = unwrap_command(
-        shlex.quote(script.as_posix()),
+    em.set("codex", ("hooks", "PreToolUse"), [pre_tool_hook("Bash", deny)])
+    em.set(
         "codex",
-        unwrap_unavailable("deny"),
-        silent_in_bypass=True,
+        ("hooks", "PermissionRequest"),
+        [pre_tool_hook("Bash", f"{binary} codex-permission 2>/dev/null")],
     )
-    em.files += [unwrap_binary(script, em.root), rules]
-    em.set("codex", ("hooks", "PreToolUse"), [pre_tool_hook("Bash", command)])
 
 
 def _agent_toml(
@@ -552,5 +564,5 @@ def compile_codex(ctx: SyncContext, sources: SourceBundle) -> Plan:
         )
     _mcp_tool_values(em, servers)
     if permissions:
-        _unwrap_hook(em, permissions)
+        _unwrap_hook(em, sources)
     return em.plan(also_excluded=(RULES_FILE,))

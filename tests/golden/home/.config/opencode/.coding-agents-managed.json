@@ -1,7 +1,7 @@
 {
   "entries": {
     "AGENTS.md": "sha256:a68e9d77fe6040bf78f2ab259da7d90ba22acd6fb39f08783a506014519c43ef",
-    "plugins/shell-unwrap.js": "sha256:7f1284061fe3662dc944c5b6d492c995bd604b6ebe97ba912c5510be3e42eb62",
+    "plugins/shell-unwrap.js": "sha256:8702aa4fa70eedb286bfd5f2b9605ce778c5da1900f84aba21eab9d9e2a3fb70",
     "shell-unwrap": "sha256:526c8108e8546d52eee21a9af77755d17c6172e84ebb756173d782647b2789e9",
     "shell-unwrap.json": "sha256:ed86e726357d6e3247161046a7983cc5ab33ff5951de3d2d62d79b7344bc67b5"
   }

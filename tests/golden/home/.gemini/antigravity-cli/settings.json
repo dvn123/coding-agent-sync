@@ -3,13 +3,10 @@
   "permissions": {
     "allow": [
       "read_url(*)",
-      "read_file(<tmp>/home/fixture-shared)",
       "mcp(fixture-local/inspect)",
       "mcp(fixture-optional/lookup)"
     ],
     "ask": [
-      "read_file(/tmp/fixture-review)",
-      "write_file(/tmp/fixture-review)",
       "mcp(fixture-local/submit)"
     ],
     "deny": [

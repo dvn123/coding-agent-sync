@@ -45,10 +45,12 @@
     ],
     "allow": [
       "Read(**)",
-      "WebFetch(*)"
+      "WebFetch(*)",
+      "Read(/<tmp>/home/.pi/agent/skills/**)",
+      "Read(/<tmp>/home/.pi/agent/npm/**)",
+      "Read(/<tmp>/home/.agents/skills/**)"
     ],
     "ask": [
-      "Edit(**)",
       "WebSearch(*)",
       "Read(//tmp/fixture-review/**)",
       "Edit(//tmp/fixture-review/**)"

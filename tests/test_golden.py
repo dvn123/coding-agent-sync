@@ -20,6 +20,8 @@ FIXTURE_ROOT = Path(__file__).parent / "fixtures/config_root"
 GOLDEN = Path(__file__).parent / "golden"
 HASH = re.compile(r"sha256:[0-9a-f]{64}")
 PLACEHOLDER = "<vendored shell-unwrap build>\n"
+# Pi's rules file names its own home, so its hash in the manifest changes too.
+PI_MANIFEST = "home/.pi/agent/.coding-agents-managed.json"
 
 
 @pytest.fixture(autouse=True)
@@ -58,9 +60,8 @@ def compiled_tree(tmp_path: Path) -> dict[str, str]:
     }
     # Hashes of values that hold the temporary path change on every run; the
     # values themselves are pinned in the target files.
-    texts["config/.coding-agents-native.json"] = HASH.sub(
-        "sha256:<hash>", texts["config/.coding-agents-native.json"]
-    )
+    for name in ("config/.coding-agents-native.json", PI_MANIFEST):
+        texts[name] = HASH.sub("sha256:<hash>", texts[name])
     return texts
 
 

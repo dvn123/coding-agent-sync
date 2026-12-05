@@ -12,7 +12,6 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from ..limits import antigravity_path
 from ..models import SyncContext
 from ..output.plan import Plan
 from ..sources import (
@@ -60,6 +59,22 @@ AGENT_DENIES: dict[AgentTool, tuple[str, ...]] = {
     "websearch": ("search_web",),
     "delegate": ("invoke_subagent",),
 }
+# The tools shell-unwrap's hook decides: the shell, and each tool that reads
+# or writes the file or directory one argument names. The CLI's file tools
+# are the first three; the rest are the App's.
+HOOK_TOOLS = (
+    "run_command",
+    "read_file",
+    "write_file",
+    "edit_file",
+    "view_file",
+    "list_dir",
+    "find_by_name",
+    "grep_search",
+    "write_to_file",
+    "replace_file_content",
+    "multi_replace_file_content",
+)
 CLI_SETTINGS = Path(".gemini") / "antigravity-cli" / "settings.json"
 
 
@@ -81,20 +96,39 @@ def _unwrap_hook(
     permissions: PermissionSource,
     tools: Mapping[PermissionTool, Decision],
 ) -> None:
-    """shell-unwrap's hook and the rules it reads beside itself: Claude's
-    whole permission set, whose decisions it already makes, since no native
-    command rule is written."""
+    """shell-unwrap's hook and the rules it reads beside itself: the command
+    rules, and Claude's permission set for its path rules. It decides every
+    command and every file tool's call."""
     script = em.root / UNWRAP_HOOK_PATH
+    # An undecided read or edit is allowed here, as it is for the web tools
+    # below; the path rules take a decision to allow the workspace.
+    decided: dict[PermissionTool, Decision] = {
+        "read": "allow",
+        "edit": "allow",
+        **tools,
+    }
     em.files += [
         unwrap_binary(script, em.root),
-        unwrap_policy_file(script.with_suffix(".json"), em.root, sources, tools),
+        unwrap_policy_file(script.with_suffix(".json"), em.root, sources, decided),
     ]
     command = f"{shlex.quote(script.as_posix())} antigravity"
     em.set(
         "antigravity-hooks",
         ("coding-agents", "PreToolUse"),
-        [pre_tool_hook("run_command", command)],
+        [pre_tool_hook("|".join(HOOK_TOOLS), command)],
     )
+
+
+def _native_path(pattern: str, home: Path) -> str | None:
+    """A path pattern as an Antigravity file rule's target, an exact path or a
+    directory covering everything below it, or None when it needs a glob:
+    Antigravity's own rules match none."""
+    path = pattern.removesuffix("/**")
+    if path.startswith("~/"):
+        path = (home / path.removeprefix("~/")).as_posix()
+    if not path.startswith("/") or any(character in path for character in "*?["):
+        return None
+    return path
 
 
 def _cli_settings(
@@ -103,41 +137,22 @@ def _cli_settings(
     servers: Servers,
     home: Path,
 ) -> dict[tuple[str, ...], Any]:
-    """The agent mode and the file, web, and MCP rules; deny outranks ask, and
-    ask outranks allow. Default mode reads workspace files unasked and asks
-    before every edit, so allowed edits take `write_file(.)`, the workspace."""
+    """The agent mode and the web and MCP rules, and the file denies a native
+    rule can hold; deny outranks ask, and ask outranks allow. The hook decides
+    each file tool's call by the path rules, globs included, so no file allow
+    or ask is written. A deny also lands here where its path is exact or a
+    directory, for a tool the hook does not know."""
     rules: dict[Decision, list[str]] = {"allow": [], "ask": [], "deny": []}
-    read, edit = tools.get("read", "allow"), tools.get("edit", "allow")
-    if read != "allow":
-        rules[read].append("read_file(*)")
-    if edit != "ask":
-        rules[edit].append("write_file(.)" if edit == "allow" else "write_file(*)")
+    if tools.get("read", "allow") == "deny":
+        rules["deny"].append("read_file(*)")
+    if tools.get("edit", "allow") == "deny":
+        rules["deny"].append("write_file(*)")
     rules[tools.get("webfetch", "allow")].append("read_url(*)")
-    # Writing a path also grants reading it.
-    reach = (
-        "write_file" if edit == "allow" else "read_file" if read == "allow" else None
-    )
-    workspace = permissions.workspace
-
-    def paths(patterns: tuple[str, ...]) -> list[str]:
-        return [
-            path for pattern in patterns if (path := antigravity_path(pattern, home))
-        ]
-
-    if reach:
-        if workspace.unmatched == "allow":
-            rules["allow"].append(f"{reach}(*)")
-        rules["allow"] += [f"{reach}({path})" for path in paths(workspace.allow)]
-    rules["ask"] += [
-        f"{action}({path})"
-        for path in paths(workspace.ask)
-        for action in ("read_file", "write_file")
-    ]
-    rules["ask"] += [f"write_file({path})" for path in paths(workspace.edit_ask)]
     # Denying a read also denies writing.
     rules["deny"] += [
         f"read_file({path})"
-        for path in paths((*permissions.secret_paths, *workspace.deny))
+        for pattern in (*permissions.secret_paths, *permissions.workspace.deny)
+        if (path := _native_path(pattern, home))
     ]
     for server, tool, decision in mcp_tool_decisions(servers):
         if decision != "deny":
