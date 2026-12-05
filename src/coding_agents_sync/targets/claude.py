@@ -1,7 +1,7 @@
 import json
 import re
 import shlex
-from collections.abc import Iterator, Mapping
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Literal
 
@@ -30,7 +30,6 @@ from ..sources import (
     Decision,
     Effort,
     McpServerSource,
-    PermissionSource,
     PermissionTool,
     SourceBundle,
     StrictModel,
@@ -38,20 +37,15 @@ from ..sources import (
 from .permissions import (
     CLAUDE_TOOL_PATTERNS,
     UNWRAP_HOOK_PATH,
-    bucket_entries,
-    bucket_patterns,
+    UNWRAP_RULES,
     claude_path,
     denied_paths,
-    glob_variants,
     literal_directories,
     pre_tool_hook,
-    secret_name_variants,
     tool_patterns,
     unwrap_binary,
     unwrap_command,
-    unwrap_peeled_prefixes,
-    unwrap_reasons_file,
-    unwrap_rules,
+    unwrap_rules_file,
     unwrap_unavailable,
 )
 from .support import (
@@ -218,26 +212,18 @@ def _agent_meta(
     return meta
 
 
-def shell_entries(permissions: PermissionSource) -> Iterator[tuple[str, str, str]]:
-    """Claude's hook is shell-unwrap's, so a guard needs no copy behind a
-    wrapper the hook sees through; those include every wrapper Claude peels
-    itself."""
-    return bucket_entries(permissions, glob_variants, unwrap_peeled_prefixes())
+# Claude matches a Bash rule only against a flat command, peels `xargs` only
+# bare, and never shows the model a deny rule's reason, so the command rules
+# do not land in its settings. shell-unwrap's PreToolUse hook is the whole
+# command policy: it judges every command zsh will run, with its run-time
+# parts as any text. It allows a command only when an allow covers every value
+# and no guard may match, and denies or asks when a deny or ask matches every
+# value, with the deny's reason. A command it cannot judge stays with Claude,
+# which prompts unless a rule the user granted allows it.
 
 
-# Claude matches an allow only against a flat command, peels `xargs` only bare,
-# and never shows the model a deny rule's reason. shell-unwrap's PreToolUse
-# hook judges every command zsh will run, with its run-time parts as any text:
-# it allows a command only when an allow covers every value and no guard may
-# match, and denies or asks when a deny or ask matches every value, with the
-# deny's reason. Claude still applies its own deny and ask rules after a hook
-# allow. When it cannot run, it asks, since the rules leave `xargs` with
-# options to it.
-
-
-# Printed when the hook cannot run. The deny rules leave `xargs` with
-# options to the hook, so its absence must not pass a command silently, except
-# in bypass permissions mode, which still shows a hook's ask.
+# When the hook cannot run it asks, so its absence passes no command silently,
+# except in bypass permissions mode, which still shows a hook's ask.
 def _unwrap_hook(script: Path) -> dict[str, Any]:
     command = unwrap_command(
         shlex.quote(script.as_posix()),
@@ -255,9 +241,8 @@ def unwrap_policy_file(
     sources: SourceBundle,
     tools: Mapping[PermissionTool, Decision],
 ) -> OwnedFile:
-    """The `shell-unwrap.json` of a host whose whole command policy is
-    shell-unwrap: Claude's permission set, whose decisions it already makes,
-    with the denies' reasons and the policy."""
+    """The `shell-unwrap.json` of a host with no Claude settings: the command
+    rules and policy, with Claude's permission set for its path rules."""
     permissions = sources.permissions
     assert permissions is not None
     rules = {
@@ -267,7 +252,7 @@ def unwrap_policy_file(
         )
         if pointer[0] == "permissions"
     }
-    return unwrap_rules(path, manifest_root, rules, permissions, shell_entries)
+    return unwrap_rules_file(path, manifest_root, permissions, rules)
 
 
 def permission_values(
@@ -281,13 +266,12 @@ def permission_values(
             for decision, rules in mcp.items()
             if rules
         )
-    buckets = bucket_patterns(shell_entries(permissions))
     workspace = permissions.workspace
-    # Claude has no unmatched-command setting, so an allow lands as the bare
-    # tool rule; the deny rules still outrank it.
+    # The command rules are shell-unwrap's (`_unwrap_hook`). Claude has no
+    # unmatched-command setting, so an allow lands as the bare tool rule, for
+    # a command the hook leaves to Claude; the hook's denies still outrank it.
     allow = [
         *(["Bash"] if permissions.unmatched == "allow" else []),
-        *(f"Bash({pattern})" for pattern in buckets["allow"]),
         *tool_patterns(tools, CLAUDE_TOOL_PATTERNS, "allow"),
         *mcp["allow"],
     ]
@@ -302,13 +286,9 @@ def permission_values(
             if workspace.unmatched == "allow"
             else [f"Edit({claude_path(directory)}/**)" for directory in workspace.allow]
         )
-    deny = [
-        f"Bash({pattern})"
-        for pattern in (
-            *buckets["deny"],
-            *secret_name_variants(permissions.secret_names),
-        )
-    ] + [
+    # A command that names a secret variable stays denied when the hook
+    # cannot run.
+    deny = [f"Bash(*{name}*)" for name in permissions.secret_names] + [
         f"{operation}({claude_path(path)})"
         for path in denied_paths(permissions)
         for operation in ("Read", "Edit")
@@ -317,8 +297,7 @@ def permission_values(
         (("permissions", "allow"), allow),
         (
             ("permissions", "ask"),
-            [f"Bash({pattern})" for pattern in buckets["ask"]]
-            + list(tool_patterns(tools, CLAUDE_TOOL_PATTERNS, "ask"))
+            list(tool_patterns(tools, CLAUDE_TOOL_PATTERNS, "ask"))
             # An ask directory stays out of additionalDirectories; its ask rules
             # outrank the broader `Read(//**)` and `Edit(//**)` allows.
             + [
@@ -489,7 +468,7 @@ def compile_claude(ctx: SyncContext, sources: SourceBundle) -> Plan:
     script = root / UNWRAP_HOOK_PATH
     if permissions:
         em.files.append(unwrap_binary(script, root))
-        em.files.extend(unwrap_reasons_file(root, permissions, shell_entries))
+        em.files.append(unwrap_rules_file(root / UNWRAP_RULES, root, permissions))
     servers = em.mcp_servers(sources)
     mcp_rules: dict[Decision, list[str]] = {"allow": [], "ask": [], "deny": []}
     # A disabled server's rules stay, so a session that loads it keeps them.

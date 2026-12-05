@@ -195,9 +195,9 @@ provider, so unknown keys there are passthrough by design.
 
 `unmatched` is the decision for a shell command no rule matches: `ask`, the
 default, `allow`, or `sandbox`. `allow` lands only where the guard rules still
-outrank it: Claude's bare `Bash` allow, which every deny outranks. Antigravity,
-OpenCode, and Pi, the whole-policy hosts whose command policy is shell-unwrap's
-alone, read it from that allow in the `shell-unwrap.json` beside the binary. Codex needs an omit for `unmatched: allow`, since it gates an unmatched
+outrank it: shell-unwrap, the whole command policy of Claude, Antigravity,
+OpenCode, and Pi, reads it from the `commands` of its `shell-unwrap.json`, and
+Claude also gets a bare `Bash` allow for a command the hook leaves to it. Codex needs an omit for `unmatched: allow`, since it gates an unmatched
 command by sandbox. `sandbox` runs an unmatched command in the target's own
 sandbox without asking, and asks where the target has none: Claude gets no bare
 `Bash` allow but `sandbox.enabled` and `sandbox.autoAllowBashIfSandboxed`, so
@@ -209,14 +209,13 @@ may also run outside the sandbox unasked. There is no `deny`
 value: a blanket command denial is not a policy any target can run under.
 `wrappers`, by default the programs that run their argument as a command
 (`command`, `env`, `nice`, `nohup`, `stdbuf`, `time`, `timeout`, `xargs`),
-get copies of every ask and deny rule behind them, never a blanket allow, so a
-wrapped allowed command falls to `unmatched`. Claude's rules, which Codex's hook
-and the whole-policy hosts' `shell-unwrap.json` reuse, get a copy only for a
-declared wrapper `shell-unwrap wrappers` does not list: the guards see through
-the listed ones, profilers and the scripts `hyperfine` runs included, so those
-need no copy. Codex's native prefix rules take every declared wrapper as an
-alternative first token. Claude strips a program path itself, and shell-unwrap
-peels it for the other hosts.
+carry every ask and deny rule to the command behind them, never a blanket
+allow, so a wrapped allowed command falls to `unmatched`. shell-unwrap sees
+through the wrappers its grammar knows, profilers and the scripts `hyperfine`
+runs included, and reads each ask and deny behind any other declared wrapper,
+right before the command and with the wrapper's arguments between. Codex's
+native prefix rules take every declared wrapper as an alternative first token.
+shell-unwrap peels a program path.
 
 `wrappers` maps each wrapper to the options that keep it the same command
 (`timeout: [-k, --kill-after, -s, --signal]`; `*` for every option
@@ -270,8 +269,9 @@ alternative is dropped, so a long group may wrap onto the next line. Tokens are 
 literal argv tokens. A token may start with `~` to match the
 home-relative command text agents type; every target matches it literally and
 never expands it. Every target also receives a `~/` command under its absolute
-path, and the glob targets under its `$HOME/` spelling and a subcommand token
-holding a `/` single- and double-quoted. A token holds no colon, so a drive
+path, and shell-unwrap reads it under its `$HOME/` spelling too. shell-unwrap
+matches words with their quoting removed, so a quoted token needs no rule of
+its own. A token holds no colon, so a drive
 path such as `C:/` cannot be written; the one exception is the command `:`,
 the shell's no-op builtin.
 

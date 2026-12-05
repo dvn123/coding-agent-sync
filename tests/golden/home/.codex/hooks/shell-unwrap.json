@@ -1,15 +1,21 @@
 {
-  "permissions": {
+  "commands": {
     "deny": [
-      "Bash(fixture-tool remove)",
-      "Bash(fixture-tool -* remove)",
-      "Bash(*FIXTURE_TOKEN*)"
+      {
+        "command": "fixture-tool",
+        "exact": true,
+        "subcommand": [
+          "remove"
+        ]
+      }
+    ],
+    "secret_names": [
+      "FIXTURE_TOKEN"
     ]
   },
   "policy": {
     "wrappers": {
       "env": []
     }
-  },
-  "reasons": {}
+  }
 }

@@ -1,4 +1,44 @@
 {
+  "commands": {
+    "allow": [
+      {
+        "command": "fixture-tool",
+        "subcommand": [
+          "status"
+        ]
+      }
+    ],
+    "ask": [
+      {
+        "command": "fixture-tool",
+        "subcommand": [
+          "publish"
+        ],
+        "tail": [
+          [
+            "--public"
+          ]
+        ]
+      }
+    ],
+    "deny": [
+      {
+        "command": "fixture-tool",
+        "exact": true,
+        "subcommand": [
+          "remove"
+        ]
+      }
+    ],
+    "options": {
+      "fixture-tool": [
+        "-C"
+      ]
+    },
+    "secret_names": [
+      "FIXTURE_TOKEN"
+    ]
+  },
   "policy": {
     "wrappers": {
       "env": []

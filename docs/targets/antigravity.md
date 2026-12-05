@@ -75,9 +75,9 @@ Antigravity resolves deny over ask over allow, as Claude does, and a
 `PreToolUse` hook can approve, ask, or deny a `run_command` call. So the
 command policy is shell-unwrap's hook, registered as `coding-agents` in
 `hooks.json`. The CLI loads it (`antigravity.command-policy`); the App reads
-the same root, but no probe drives the App. It reads Claude's whole
-permission set, the deny reasons, and the policy from `hooks/shell-unwrap.json`
-(`claude.unwrap_policy_file`) and answers as Claude's hook does: an allow as `auto_approve`, which still yields to the user's own deny
+the same root, but no probe drives the App. It reads the command rules as
+the source writes them, the policy, and Claude's permission set for its path
+rules from `hooks/shell-unwrap.json` (`claude.unwrap_policy_file`) and answers as Claude's hook does: an allow as `auto_approve`, which still yields to the user's own deny
 and ask rules, an ask as `force_ask`, which prompts past an allow rule or an
 "always allow" grant, and a deny with its reason. A command no rule decides
 gets `ask`, which an "always allow" grant still passes. A hook that fails
@@ -87,7 +87,7 @@ The CLI settings carry the rest; the App keeps its own preset:
 
 | Source | CLI setting |
 | --- | --- |
-| `unmatched` | `agentMode: ""`, Default mode: Auto lets a reviewer model approve commands, and `accept-edits` approves an edit past an ask rule. The hook asks for a command no rule allows; `sandbox` asks too, as on a target without a sandbox, and `allow` reaches the hook as Claude's bare `Bash` allow |
+| `unmatched` | `agentMode: ""`, Default mode: Auto lets a reviewer model approve commands, and `accept-edits` approves an edit past an ask rule. The hook asks for a command no rule allows; `sandbox` asks too, as on a target without a sandbox, and `allow` reaches the hook as `unmatched` in its command rules |
 | `tools.read`, `edit`, `write` | Default mode reads workspace files unasked and asks before each edit: an allowed edit is `write_file(.)`, the workspace, and a denied one `write_file(*)`; a read decision other than `allow` is `read_file(*)`. `edit` and `write` fold onto `write_file`, the stricter side winning |
 | `tools.webfetch` | `read_url(*)` with the decision |
 | `workspace.allow` | `write_file(<dir>)` allow, which also grants reading; `read_file` when edits are not allowed |

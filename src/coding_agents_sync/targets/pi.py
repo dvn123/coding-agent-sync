@@ -29,7 +29,7 @@ from ..sources import (
 from .claude import unwrap_policy_file
 from .permissions import (
     UNWRAP_NAME,
-    UNWRAP_REASONS,
+    UNWRAP_RULES,
     UNWRAP_SOURCE,
     denied_paths,
     unwrap_binary,
@@ -149,7 +149,7 @@ def _unwrap_extension(
             structured=False,
         ),
         unwrap_binary(directory / UNWRAP_NAME, root),
-        unwrap_policy_file(directory / UNWRAP_REASONS, root, sources, tools),
+        unwrap_policy_file(directory / UNWRAP_RULES, root, sources, tools),
     ]
 
 

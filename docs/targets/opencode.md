@@ -53,9 +53,9 @@ in its checkout) whenever it emits permissions. The plugin hooks
 `permission.evaluate` and answers every shell evaluation with the binary's
 decision for the commands OpenCode found: allow, ask, or deny with the rule's
 reason. The binary sits at `<home>/.config/opencode/shell-unwrap`, one
-directory above the plugin, beside `shell-unwrap.json`, which holds Claude's
-whole permission set, the deny reasons, and the policy
-(`claude.unwrap_policy_file`). OpenCode's own deny, such as an agent that denies
+directory above the plugin, beside `shell-unwrap.json`, which holds the
+command rules as the source writes them, the policy, and Claude's permission
+set for its path rules (`claude.unwrap_policy_file`). OpenCode's own deny, such as an agent that denies
 shell, never reaches the plugin and stands. Any other native shell rule of an
 agent or session is replaced by the binary's decision. The plugin denies a
 command when the binary cannot run, so the guards fail closed. The peel exists

@@ -76,8 +76,9 @@ Shell commands are not the permission system's to decide: its `bash` map allows
 every call, because it matches a command's text and misses a wrapped, quoted,
 or looped command. shell-unwrap's extension decides every `bash` call. It lands
 in `extensions/shell-unwrap/`, where Pi discovers its `index.js`, beside the
-binary and a `shell-unwrap.json` that holds Claude's whole permission set, the
-deny reasons, and the policy (`claude.unwrap_policy_file`). The extension, the
+binary and a `shell-unwrap.json` that holds the command rules as the source
+writes them, the policy, and Claude's permission set for its path rules
+(`claude.unwrap_policy_file`). The extension, the
 binary, and the rules are installed whenever permissions exist. On each `bash`
 call the extension asks the binary's `judge` and acts on the answer:
 

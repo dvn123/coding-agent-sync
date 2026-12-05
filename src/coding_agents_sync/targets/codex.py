@@ -17,7 +17,6 @@ from ..sources import (
     SourceBundle,
     StrictModel,
 )
-from .claude import shell_entries as claude_shell_entries
 from .permissions import (
     UNWRAP_HOOK_PATH,
     literal_directories,
@@ -337,16 +336,12 @@ def _command_rules(
 # for an ask, so with approval policy `never` a hook that cannot run passes.
 def _unwrap_hook(em: Emitter, permissions: PermissionSource) -> None:
     """The hook and its deny rules, or nothing when no command is denied."""
+    if not (permissions.commands.deny or permissions.secret_names):
+        return
     script = em.root / UNWRAP_HOOK_PATH
     rules = unwrap_rules_file(
-        script.with_suffix(".json"),
-        em.root,
-        permissions,
-        claude_shell_entries,
-        asks=False,
+        script.with_suffix(".json"), em.root, permissions, asks=False
     )
-    if rules is None:
-        return
     command = unwrap_command(
         shlex.quote(script.as_posix()),
         "codex",

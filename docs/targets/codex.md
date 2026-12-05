@@ -134,8 +134,9 @@ it.
 
 The native prefix rules stay. shell-unwrap's hook binary only denies, and
 carries the denies the prefix rules miss. It lands
-in `hooks/shell-unwrap` beside a `shell-unwrap.json` that holds every deny as
-a Claude `Bash(...)` pattern, text and exact rules included, and runs as a
+in `hooks/shell-unwrap` beside a `shell-unwrap.json` that holds every deny
+rule as the source writes it, text and exact rules included, with the secret
+names and the policy, and runs as a
 `Bash` `PreToolUse` command in `config.toml`. It denies a call when any peeled
 spelling of a command inside it matches a deny: a wrapper with arguments
 (`timeout 5 …`), an option before the subcommand, a bundled or joined flag

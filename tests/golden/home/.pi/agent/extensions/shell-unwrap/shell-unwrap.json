@@ -1,31 +1,59 @@
 {
+  "commands": {
+    "allow": [
+      {
+        "command": "fixture-tool",
+        "subcommand": [
+          "status"
+        ]
+      }
+    ],
+    "ask": [
+      {
+        "command": "fixture-tool",
+        "subcommand": [
+          "publish"
+        ],
+        "tail": [
+          [
+            "--public"
+          ]
+        ]
+      }
+    ],
+    "deny": [
+      {
+        "command": "fixture-tool",
+        "exact": true,
+        "subcommand": [
+          "remove"
+        ]
+      }
+    ],
+    "options": {
+      "fixture-tool": [
+        "-C"
+      ]
+    },
+    "secret_names": [
+      "FIXTURE_TOKEN"
+    ]
+  },
   "permissions": {
     "additionalDirectories": [
       "~/fixture-shared"
     ],
     "allow": [
-      "Bash(fixture-tool status *)",
-      "Bash(fixture-tool -C* status *)",
-      "Bash(fixture-tool -C* status)",
       "Read(**)",
       "WebFetch(*)"
     ],
     "ask": [
-      "Bash(fixture-tool publish --public *)",
-      "Bash(fixture-tool publish * --public *)",
-      "Bash(fixture-tool publish * --public)",
-      "Bash(fixture-tool -* publish --public *)",
-      "Bash(fixture-tool -* publish --public)",
-      "Bash(fixture-tool -* publish * --public *)",
-      "Bash(fixture-tool -* publish * --public)",
       "Edit(**)",
       "WebSearch(*)",
       "Read(//tmp/fixture-review/**)",
       "Edit(//tmp/fixture-review/**)"
     ],
     "deny": [
-      "Bash(fixture-tool remove)",
-      "Bash(fixture-tool -* remove)",
       "Bash(*FIXTURE_TOKEN*)",
       "Read(//**/.env)",
       "Edit(//**/.env)",
@@ -36,6 +64,5 @@
     "wrappers": {
       "env": []
     }
-  },
-  "reasons": {}
+  }
 }

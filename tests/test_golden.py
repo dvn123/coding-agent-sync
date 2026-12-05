@@ -29,8 +29,6 @@ def placeholder_binary(
     """Install a placeholder for the shell-unwrap binary, whose bytes and so
     manifest hashes depend on the Go that builds it; `test_sync` installs the
     real one."""
-    # The real binary names the wrappers it sees through; ask it first.
-    permissions.unwrap_peeled_prefixes()
     binary = tmp_path_factory.mktemp("unwrap") / permissions.UNWRAP_NAME
     binary.write_text(PLACEHOLDER)
     monkeypatch.setattr(permissions, "unwrap_binary_path", lambda: binary)

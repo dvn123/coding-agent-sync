@@ -278,6 +278,8 @@ def shell_unwrap_judgments(home: Path, commands: Iterable[str]) -> dict[str, Any
             subprocess.run(
                 [str(binary), "judge"],
                 input=json.dumps({"commands": [command], "cwd": str(home)}),
+                # The home the rules were compiled for.
+                env={**os.environ, "HOME": str(home)},
                 capture_output=True,
                 text=True,
                 check=True,
@@ -1018,20 +1020,18 @@ class NativeOwnershipTests(SyncCase):
         self,
     ) -> None:
         config_root, home = self.new_roots()
-        write_permissions(config_root, allow=[["git", "status"], ["git", "log"]])
+        write_permissions(config_root, secret_names=["FIRST_TOKEN", "SECOND_TOKEN"])
         run_sync(config_root=config_root, home=home)
         settings = home / ".claude" / "settings.json"
         document = json.loads(settings.read_text())
-        document["permissions"]["allow"].append("Bash(npm test)")
+        document["permissions"]["deny"].append("Bash(npm publish)")
         write(settings, json.dumps(document))
 
-        write_permissions(config_root, allow=[["git", "status"]])
+        write_permissions(config_root, secret_names=["FIRST_TOKEN"])
         run_sync(config_root=config_root, home=home)
 
-        allow = json.loads(settings.read_text())["permissions"]["allow"]
-        self.assertEqual(allow[0], "Bash(npm test)")
-        self.assertIn("Bash(git status *)", allow)
-        self.assertNotIn("Bash(git log *)", allow)
+        deny = json.loads(settings.read_text())["permissions"]["deny"]
+        self.assertEqual(deny, ["Bash(npm publish)", "Bash(*FIRST_TOKEN*)"])
         self.assertEqual(run_sync(config_root=config_root, home=home), ())
 
     def test_opencode_json_keeps_unowned_content_and_prunes_only_what_it_owns(
@@ -1213,125 +1213,45 @@ class NativeOwnershipTests(SyncCase):
 
 
 class PermissionProjectionTests(SyncCase):
-    def test_an_ask_narrows_an_allow_into_claude_guard_patterns(self) -> None:
-        config_root, home = self.new_roots()
-        write_permissions(
-            config_root,
-            allow=[["fd"], ["terraform", "show"], ["gh", "api"]],
-            ask=[
-                {"prefix": ["fd"], "tail": ["-x", "--exec"]},
-                {"prefix": ["terraform", "show"], "tail": ["-json"]},
-                {"prefix": ["gh", "api"], "tail": [["-X", "DELETE"]]},
-            ],
-        )
-
-        run_sync(config_root=config_root, home=home)
-
-        claude = claude_settings(home)
-        self.assertIn("Bash(fd *)", claude["permissions"]["allow"])
-        self.assertEqual(
-            [entry for entry in claude["permissions"]["ask"] if "fd" in entry],
-            [
-                "Bash(fd --exec *)",
-                "Bash(fd * --exec *)",
-                # Claude Code drops the optional trailing run once a
-                # pattern holds a second wildcard, so the bare form is
-                # required for a guard sequence that ends the command.
-                "Bash(fd * --exec)",
-                "Bash(fd -x *)",
-                "Bash(fd * -x *)",
-                "Bash(fd * -x)",
-            ],
-        )
-        self.assertIn("Bash(gh api * -X DELETE *)", claude["permissions"]["ask"])
-        self.assertIn("Bash(terraform show -json *)", claude["permissions"]["ask"])
-
-    def test_a_tail_predicate_is_accepted_on_an_allow(self) -> None:
-        """`tail` and `text` narrow a grant, not only a guard."""
-        config_root, home = self.new_roots()
-        write_permissions(
-            config_root,
-            allow=[
-                {"prefix": ["mytool", "run"], "tail": [["--dry-run"]]},
-                {"prefix": ["othertool"], "text": ["--check"]},
-            ],
-            deny=[{"prefix": ["othertool"], "text": [" -T", " --user "]}],
-        )
-
-        run_sync(config_root=config_root, home=home)
-
-        claude = claude_settings(home)
-
-        self.assertIn("Bash(mytool run --dry-run *)", claude["permissions"]["allow"])
-        self.assertIn("Bash(othertool*--check*)", claude["permissions"]["allow"])
-        # A leading space anchors the substring to a token boundary.
-        self.assertIn("Bash(othertool* -T*)", claude["permissions"]["deny"])
-        # A trailing space also lands bare-ended for Claude, whose final
-        # ` *` matches an empty end only as the sole wildcard.
-        self.assertIn("Bash(othertool* --user)", claude["permissions"]["deny"])
-
-    def test_a_declared_leading_option_opens_one_hole_in_each_allow(self) -> None:
-        """A declared option token expands every head that has a right anchor,
-        so `git -C* status *` covers `-C /tmp`, `-C/tmp`, `--context=prod`, and
-        a valueless flag alike."""
-        config_root, home = self.new_roots()
-        write_permissions(
-            config_root,
-            allow=[["git", "status"]],
-            options={"git": ["-C", "--no-pager"]},
-        )
-
-        run_sync(config_root=config_root, home=home)
-
-        claude = claude_settings(home)
-        self.assertEqual(
-            claude["permissions"]["allow"],
-            [
-                "Bash(git status *)",
-                "Bash(git -C* status *)",
-                "Bash(git -C* status)",
-                "Bash(git --no-pager* status *)",
-                "Bash(git --no-pager* status)",
-            ],
-        )
-
-    def test_a_guard_matches_any_options_before_its_subcommand(self) -> None:
-        """An allow carries over only the declared options; a guard matches
-        any."""
+    def test_command_rules_reach_shell_unwrap_as_written_not_claudes_settings(
+        self,
+    ) -> None:
+        """shell-unwrap's hook is Claude's whole command policy. Claude has no
+        unmatched-command setting, so an allow lands as its bare `Bash` rule,
+        for a command the hook leaves to it."""
         config_root, home = self.new_roots()
         write_permissions(
             config_root,
             allow=[["kube", "get"]],
-            deny=[["kube", "apply"]],
+            ask=[{"prefix": ["fd"], "tail": ["-x"]}],
+            deny=[
+                {"prefix": ["kube", "apply"], "reason": "use plan"},
+                {"exact": ["kube", "wipe"]},
+                {"prefix": ["kube"], "text": [" --force"]},
+            ],
             options={"kube": ["--context"]},
-        )
-
-        run_sync(config_root=config_root, home=home)
-
-        claude = claude_settings(home)
-        self.assertEqual(
-            claude["permissions"]["deny"],
-            ["Bash(kube apply *)", "Bash(kube -* apply *)", "Bash(kube -* apply)"],
-        )
-
-    def test_unmatched_allow_leaves_claudes_deny_rules_in_force(self) -> None:
-        """Claude's deny rules outrank its bare `Bash` allow, so the guards
-        still bind."""
-        config_root, home = self.new_roots()
-        write_permissions(
-            config_root,
-            allow=[["kubectl", "get"]],
-            deny=[["kubectl", "apply"]],
             unmatched="allow",
         )
 
         run_sync(config_root=config_root, home=home)
 
-        claude = claude_settings(home)
-        self.assertNotIn("defaultMode", claude["permissions"])
-        # The blanket allow leaves every narrower allow dead.
-        self.assertEqual(claude["permissions"]["allow"], ["Bash"])
-        self.assertIn("Bash(kubectl apply *)", claude["permissions"]["deny"])
+        self.assertEqual(
+            claude_settings(home)["permissions"], {"allow": ["Bash"], "ask": []}
+        )
+        self.assertEqual(
+            load_json(home / ".claude/shell-unwrap.json")["commands"],
+            {
+                "allow": [{"command": "kube", "subcommand": ["get"]}],
+                "ask": [{"command": "fd", "tail": [["-x"]]}],
+                "deny": [
+                    {"command": "kube", "text": [" --force"]},
+                    {"command": "kube", "subcommand": ["apply"], "reason": "use plan"},
+                    {"command": "kube", "subcommand": ["wipe"], "exact": True},
+                ],
+                "options": {"kube": ["--context"]},
+                "unmatched": "allow",
+            },
+        )
 
     def test_unmatched_sandbox_runs_unlisted_commands_where_a_sandbox_exists(
         self,
@@ -1350,8 +1270,7 @@ class PermissionProjectionTests(SyncCase):
         run_sync(config_root=config_root, home=home)
 
         claude = claude_settings(home)
-        self.assertNotIn("Bash", claude["permissions"]["allow"])
-        self.assertIn("Bash(kubectl get *)", claude["permissions"]["allow"])
+        self.assertEqual(claude["permissions"]["allow"], [])
         self.assertEqual(
             claude["sandbox"], {"enabled": True, "autoAllowBashIfSandboxed": True}
         )
@@ -1375,66 +1294,12 @@ class PermissionProjectionTests(SyncCase):
         with self.assertRaisesRegex(ValueError, "danger-full-access turns off"):
             run_sync(config_root=config_root, home=home)
 
-    def test_a_home_relative_command_projects_in_every_spelling_agents_type(
-        self,
-    ) -> None:
-        """Agents type `~/bin/tool`, `$HOME/bin/tool`, and the absolute path,
-        and Claude matches the text as typed, so a `~/` program lands in all
-        three."""
-        config_root, home = self.new_roots()
-        write_permissions(config_root, allow=[["~/bin/tool", "status"]])
-
-        run_sync(config_root=config_root, home=home)
-
-        allow = claude_settings(home)["permissions"]["allow"]
-        self.assertIn("Bash(~/bin/tool status *)", allow)
-        self.assertIn("Bash($HOME/bin/tool status *)", allow)
-        self.assertIn(f"Bash({home.as_posix()}/bin/tool status *)", allow)
-
-    def test_a_text_rule_absorbs_the_token_rules_it_covers_on_claude(self) -> None:
-        """Codex keeps the token rule, its only reach; Claude drops it."""
-        config_root, home = self.new_roots()
-        write_permissions(
-            config_root,
-            deny=[
-                {"prefix": ["kube", "get"], "tail": [["-oyaml"]]},
-                {"prefix": ["kube", "get"], "text": ["yaml"]},
-            ],
-        )
-
-        run_sync(config_root=config_root, home=home)
-
-        self.assertEqual(
-            [
-                rule
-                for rule in claude_settings(home)["permissions"]["deny"]
-                if "kube" in rule
-            ],
-            ["Bash(kube get*yaml*)", "Bash(kube -* get*yaml*)"],
-        )
-        self.assertIn(
-            'prefix_rule(pattern=["kube", "get", "-oyaml"], decision="forbidden")',
-            (home / ".codex/rules/coding-agents.rules").read_text(),
-        )
-
-    def test_a_path_token_also_matches_its_quoted_spellings(self) -> None:
-        """Claude matches quotes as typed, and agents quote path arguments."""
-        config_root, home = self.new_roots()
-        write_permissions(config_root, allow=[["tool", "post", "/api/search"]])
-
-        run_sync(config_root=config_root, home=home)
-
-        claude = claude_settings(home)
-        self.assertIn("Bash(tool post '/api/search' *)", claude["permissions"]["allow"])
-
     def test_the_no_op_builtin_is_a_command_but_a_drive_path_is_not(self) -> None:
         """`:` may name a command; a colon elsewhere, as in `C:/x`, may not."""
         config_root, home = self.new_roots()
         write_permissions(config_root, allow=[[":"]])
 
         run_sync(config_root=config_root, home=home)
-
-        self.assertIn("Bash(: *)", claude_settings(home)["permissions"]["allow"])
 
         write_permissions(config_root, allow=[["C:/x"]])
         with self.assertRaisesRegex(ValueError, "should match pattern"):
@@ -1482,14 +1347,9 @@ class PermissionProjectionTests(SyncCase):
                     document["permissions"], claude_settings(home)["permissions"]
                 )
                 self.assertEqual(
-                    set(document["reasons"]),
-                    {
-                        rule.removeprefix("Bash(").removesuffix(")")
-                        for rule in document["permissions"]["deny"]
-                        if "find" in rule
-                    },
+                    document["commands"],
+                    load_json(home / ".claude/shell-unwrap.json")["commands"],
                 )
-                self.assertEqual(set(document["reasons"].values()), {"use fd"})
 
     def test_the_installed_opencode_binary_judges_commands_by_the_source_rules(
         self,
@@ -1551,6 +1411,78 @@ class PermissionProjectionTests(SyncCase):
                     "anything at all": "allow",
                     "kubectl get pods": "allow",
                     "kubectl apply -f x.yaml": "deny",
+                },
+            ),
+            "a tail narrows an allow into a guard": (
+                permission_files(
+                    allow=[["fd"], ["gh", "api"]],
+                    ask=[
+                        {"prefix": ["fd"], "tail": ["-x", "--exec"]},
+                        {"prefix": ["gh", "api"], "tail": [["-X", "DELETE"]]},
+                    ],
+                ),
+                {
+                    "fd pattern": "allow",
+                    "fd pattern -x wc": "ask",
+                    # A guard sequence may end the command.
+                    "fd pattern --exec": "ask",
+                    "gh api repos": "allow",
+                    "gh api repos -X DELETE": "ask",
+                },
+            ),
+            "tail and text narrow a grant too": (
+                permission_files(
+                    allow=[
+                        {"prefix": ["mytool", "run"], "tail": [["--dry-run"]]},
+                        {"prefix": ["othertool"], "text": ["--check"]},
+                    ],
+                    deny=[{"prefix": ["othertool"], "text": [" -T", " --user "]}],
+                ),
+                {
+                    "mytool run --dry-run now": "allow",
+                    "mytool run now": "ask",
+                    "othertool --check": "allow",
+                    # A leading space anchors the text to a word boundary, and
+                    # a trailing one also matches the end of the command.
+                    "othertool --check -T x": "deny",
+                    "othertool --check --user": "deny",
+                },
+            ),
+            "an allow carries only declared options, a guard any": (
+                permission_files(
+                    allow=[["kube", "get"]],
+                    deny=[["kube", "apply"]],
+                    options={"kube": ["--context"]},
+                ),
+                {
+                    "kube --context=prod get pods": "allow",
+                    "kube --context prod get pods": "allow",
+                    "kube --other get pods": "ask",
+                    "kube --other apply x": "deny",
+                    "kube apply": "deny",
+                },
+            ),
+            "a guard stands behind a wrapper shell-unwrap does not know": (
+                permission_files(
+                    allow=[["tool", "status"]],
+                    deny=[["shred"]],
+                    wrappers=["timeout", "samply", "mywrap"],
+                ),
+                {
+                    "mywrap shred f": "deny",
+                    "mywrap -n 1 shred f": "deny",
+                    "samply record shred f": "deny",
+                    "timeout 5 tool status": "allow",
+                    # A wrapper allow would match any payload it carries.
+                    "mywrap tool status": "ask",
+                },
+            ),
+            "a home program in each spelling agents type": (
+                permission_files(allow=[["~/bin/tool", "status"]]),
+                {
+                    "~/bin/tool status": "allow",
+                    "$HOME/bin/tool status": "allow",
+                    "~/bin/other status": "ask",
                 },
             ),
         }
@@ -1840,37 +1772,6 @@ class PermissionProjectionTests(SyncCase):
                 codex = tomllib.loads((home / ".codex/config.toml").read_text())
                 self.assertEqual(codex.get("web_search"), codex_web_search)
 
-    def test_a_guard_needs_no_copy_behind_a_wrapper_shell_unwrap_sees_through(
-        self,
-    ) -> None:
-        """Claude Code peels `timeout`, `env`, and a bare `xargs` before
-        matching a guard, and shell-unwrap's hook grammar names the command a
-        profiler runs and the scripts hyperfine runs, so none of them needs a
-        copy; a wrapper shell-unwrap does not know keeps its copies. A blanket
-        wrapper allow would match any payload the wrapper carries, so none is
-        written."""
-        config_root, home = self.new_roots()
-        write_permissions(
-            config_root,
-            allow=[["tool", "status"]],
-            ask=[["rmdir"]],
-            wrappers=["timeout", "env", "xargs", "samply", "hyperfine", "mywrap"],
-        )
-
-        run_sync(config_root=config_root, home=home)
-
-        permissions = claude_settings(home)["permissions"]
-        self.assertEqual(permissions["allow"], ["Bash(tool status *)"])
-        self.assertEqual(
-            permissions["ask"],
-            [
-                "Bash(rmdir *)",
-                "Bash(mywrap rmdir *)",
-                "Bash(mywrap * rmdir *)",
-                "Bash(mywrap * rmdir)",
-            ],
-        )
-
     def test_codex_receives_asks_as_prompt_and_denies_as_forbidden(self) -> None:
         """Asks and denies land as native prefixes beside the hand-authored
         Starlark.
@@ -1928,11 +1829,12 @@ class PermissionProjectionTests(SyncCase):
             with self.subTest(absent=absent):
                 self.assertNotIn(f'"{absent}"', codex_rules)
         self.assertNotIn("Codex prefix rules", stderr.getvalue())
-        guards = json.loads((home / ".codex/hooks/shell-unwrap.json").read_text())
-        self.assertEqual(set(guards["permissions"]), {"deny"})
-        for pattern in ("Bash(ls)", "Bash(rg*--pre*)", "Bash(shred *)"):
-            with self.subTest(pattern=pattern):
-                self.assertIn(pattern, guards["permissions"]["deny"])
+        guards = load_json(home / ".codex/hooks/shell-unwrap.json")["commands"]
+        self.assertEqual(set(guards), {"deny", "secret_names"})
+        self.assertEqual(
+            guards["deny"],
+            load_json(home / ".claude/shell-unwrap.json")["commands"]["deny"],
+        )
         config = tomllib.loads((home / ".codex/config.toml").read_text())
         (hook,) = config["hooks"]["PreToolUse"]
         self.assertEqual(hook["matcher"], "Bash")
@@ -2054,12 +1956,19 @@ class PermissionProjectionTests(SyncCase):
 
         run_sync(config_root=config_root, home=home)
 
-        claude = claude_settings(home)
-        self.assertIn("Bash(local-tool status *)", claude["permissions"]["allow"])
-        self.assertIn(
-            "Bash(local-tool status --destroy *)", claude["permissions"]["ask"]
+        status = {"command": "local-tool", "subcommand": ["status"]}
+        self.assertEqual(
+            load_json(home / ".claude/shell-unwrap.json")["commands"],
+            {
+                "allow": [{"command": "git", "subcommand": ["status"]}, status],
+                "ask": [{**status, "tail": [["--destroy"]]}],
+                "deny": [{"command": "local-tool", "subcommand": ["wipe"]}],
+                "options": {
+                    "git": ["-C", "--no-pager"],
+                    "local-tool": ["--profile"],
+                },
+            },
         )
-        self.assertIn("Bash(local-tool wipe *)", claude["permissions"]["deny"])
 
     def test_a_disabled_command_fragment_contributes_no_rules(self) -> None:
         config_root, home = self.new_roots()
@@ -2071,9 +1980,10 @@ class PermissionProjectionTests(SyncCase):
 
         run_sync(config_root=config_root, home=home)
 
-        allow = claude_settings(home)["permissions"]["allow"]
-        self.assertIn("Bash(git status *)", allow)
-        self.assertEqual([rule for rule in allow if "local-tool" in rule], [])
+        self.assertEqual(
+            load_json(home / ".claude/shell-unwrap.json")["commands"]["allow"],
+            [{"command": "git", "subcommand": ["status"]}],
+        )
 
     def test_command_sources_that_owe_no_omission_sync(self) -> None:
         rows = (
@@ -2128,7 +2038,7 @@ class PermissionProjectionTests(SyncCase):
                 "claude-settings",
                 "extend:\n  /permissions/allow: [WebFetch(*), mcp__github__get_me]\n",
                 lambda home: claude_settings(home)["permissions"]["allow"],
-                ["Bash(tool status *)", "WebFetch(*)", "mcp__github__get_me"],
+                ["WebFetch(*)", "mcp__github__get_me"],
             ),
             (
                 "claude command denials",
@@ -2206,21 +2116,9 @@ class PermissionProjectionTests(SyncCase):
                     ],
                     "`find . -delete` is denied by the shell rules: use fd",
                 )
-        sidecar = home / ".claude/shell-unwrap.json"
-        reasons = json.loads(sidecar.read_text())["reasons"]
-        denies = {
-            rule.removeprefix("Bash(").removesuffix(")")
-            for rule in claude_settings(home)["permissions"]["deny"]
-        }
-        # Every pattern emitted for the reasoned rule, and only those.
-        self.assertEqual(
-            set(reasons), {pattern for pattern in denies if "find" in pattern}
-        )
-        self.assertEqual(set(reasons.values()), {"use fd"})
 
         write_permissions(config_root, deny=[["find"]])
         run_sync(config_root=config_root, home=home)
-        self.assertFalse(sidecar.exists())
         self.assertEqual(len(claude_settings(home)["hooks"]["PreToolUse"]), 2)
 
     def test_restructure_reaches_the_claude_hook(self) -> None:
@@ -2228,8 +2126,8 @@ class PermissionProjectionTests(SyncCase):
         write_permissions(config_root, allow=[["git", "status"]])
         run_sync(config_root=config_root, home=home)
         sidecar = home / ".claude/shell-unwrap.json"
-        # Unset, it is left out, and with it the file when nothing else is in it.
-        self.assertFalse(sidecar.exists())
+        # Unset, it is left out.
+        self.assertNotIn("policy", json.loads(sidecar.read_text()))
 
         write_permissions(config_root, allow=[["git", "status"]], restructure="deny")
         run_sync(config_root=config_root, home=home)
@@ -2734,7 +2632,8 @@ class SourceLoweringTests(SyncCase):
 
         run_sync(config_root=config_root, home=home)
 
-        allow = "\n".join(claude_settings(home)["permissions"]["allow"])
+        commands = load_json(home / ".claude/shell-unwrap.json")["commands"]
+        allow = "\n".join(rule["command"] for rule in commands["allow"])
         # Where Claude deploys the skill, the shared skills directory that holds
         # the same files, and the canonical source.
         for root in (".claude", ".agents"):

@@ -98,9 +98,6 @@
         "sha256:<hash>",
         "sha256:<hash>",
         "sha256:<hash>",
-        "sha256:<hash>",
-        "sha256:<hash>",
-        "sha256:<hash>",
         "sha256:<hash>"
       ]
     },
@@ -111,13 +108,6 @@
         "sha256:<hash>",
         "sha256:<hash>",
         "sha256:<hash>",
-        "sha256:<hash>",
-        "sha256:<hash>",
-        "sha256:<hash>",
-        "sha256:<hash>",
-        "sha256:<hash>",
-        "sha256:<hash>",
-        "sha256:<hash>",
         "sha256:<hash>"
       ]
     },
@@ -125,8 +115,6 @@
       "target": "claude",
       "pointer": "/permissions/deny",
       "items": [
-        "sha256:<hash>",
-        "sha256:<hash>",
         "sha256:<hash>",
         "sha256:<hash>",
         "sha256:<hash>",

@@ -20,7 +20,7 @@ from ..sources import (
 from .claude import unwrap_policy_file
 from .permissions import (
     UNWRAP_NAME,
-    UNWRAP_REASONS,
+    UNWRAP_RULES,
     UNWRAP_SOURCE,
     denied_paths,
     external_directory_rules,
@@ -288,7 +288,7 @@ def compile_opencode(ctx: SyncContext, sources: SourceBundle) -> Plan:
         em.file(f"plugins/{UNWRAP_PLUGIN_NAME}", UNWRAP_PLUGIN.read_bytes())
         em.files += [
             unwrap_binary(root / UNWRAP_NAME, root),
-            unwrap_policy_file(root / UNWRAP_REASONS, root, sources, tools),
+            unwrap_policy_file(root / UNWRAP_RULES, root, sources, tools),
         ]
     servers = em.mcp_servers(sources)
     em.values += _permissions(sources, root / "opencode.json", tools, servers)

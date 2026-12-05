@@ -1,34 +1,22 @@
 import functools
 import hashlib
-import itertools
 import json
 import os
-import re
 import shlex
 import subprocess
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 from ..output.plan import OwnedFile
 from ..sources import (
     WINDOWS_DRIVE,
-    CommandPermission,
     Decision,
     PermissionSource,
     PermissionTool,
     WorkspacePermissions,
 )
 
-
-def wrapper_prefixes(wrapper: str) -> tuple[str, str]:
-    """A wrapper right before the command, and with its arguments between."""
-    return (f"{wrapper} ", f"{wrapper} * ")
-
-
-# A hole for any options between a program and its subcommand, which an ask or
-# deny matches whatever they are.
-ANY_OPTIONS = ("-",)
 # Claude's file permission checks only consult Edit rules, and an Edit rule
 # covers every file-editing tool, so `write` folds onto the same pattern as
 # `edit`. A `Write(**)` rule parses but never matches.
@@ -67,86 +55,6 @@ def fold_edit_write(
     return resolved, (
         f"{target} has no gate for writing alone, so {spelled} fold onto one "
         f"edit decision; applying the stricter {strictest}"
-    )
-
-
-def _home_spellings(command: str) -> tuple[str, ...]:
-    """A glob matches the text as typed, and agents type a home path as `~/`
-    or `$HOME/`, so a `~/` program lands under both."""
-    if command.startswith("~/"):
-        return (command, f"$HOME/{command.removeprefix('~/')}")
-    return (command,)
-
-
-def _quoted_spellings(token: str) -> tuple[str, ...]:
-    """Agents quote path arguments (`api post '/api/2.0/x'`), and a glob
-    matches the quotes, so a subcommand token holding a `/` lands in each
-    quoting too."""
-    if "/" in token:
-        return (token, f"'{token}'", f'"{token}"')
-    return (token,)
-
-
-def _glob_heads(
-    rule: CommandPermission, options: Sequence[str], prefix: str
-) -> tuple[str, ...]:
-    programs = _home_spellings(rule.command)
-    if not rule.subcommand:
-        return tuple(f"{prefix}{program}" for program in programs)
-    subcommands = [
-        " ".join(tokens)
-        for tokens in itertools.product(*map(_quoted_spellings, rule.subcommand))
-    ]
-    return tuple(
-        head
-        for program in programs
-        for subcommand in subcommands
-        for head in (
-            f"{prefix}{program} {subcommand}",
-            *(f"{prefix}{program} {option}* {subcommand}" for option in options),
-        )
-    )
-
-
-def glob_variants(
-    rule: CommandPermission,
-    options: Sequence[str] = (),
-    prefix: str = "",
-) -> tuple[str, ...]:
-    heads = _glob_heads(rule, options, prefix)
-    if rule.exact:
-        return heads
-    stems = heads
-    if rule.tail:
-        stems = tuple(
-            variant
-            for head in heads
-            for sequence in sorted(rule.tail)
-            for variant in (
-                f"{head} {' '.join(sequence)}",
-                f"{head} * {' '.join(sequence)}",
-            )
-        )
-    if rule.text:
-        # A trailing-space text also ends the command bare: Claude's final
-        # ` *` matches an empty end only when it is the rule's sole wildcard.
-        return tuple(
-            dict.fromkeys(
-                variant
-                for stem in stems
-                for text in sorted(rule.text)
-                for variant in (
-                    f"{stem}*{text}*",
-                    *((f"{stem}*{text[:-1]}",) if text.endswith(" ") else ()),
-                )
-            )
-        )
-    return tuple(
-        dict.fromkeys(
-            variant
-            for stem in stems
-            for variant in ((f"{stem} *",) if "*" not in stem else (f"{stem} *", stem))
-        )
     )
 
 
@@ -225,114 +133,70 @@ def literal_directories(workspace: WorkspacePermissions) -> list[str]:
     ]
 
 
-def secret_name_variants(names: Iterable[str]) -> tuple[str, ...]:
-    return tuple(f"*{name}*" for name in names)
+# The rules and policy shell-unwrap reads, beside its binary or, on Claude, in
+# the root.
+UNWRAP_RULES = Path("shell-unwrap.json")
 
 
-def bucket_entries(
+def unwrap_rules_file(
+    path: Path,
+    manifest_root: Path,
     permissions: PermissionSource,
-    lower: Callable[[CommandPermission, Sequence[str], str], Sequence[str]],
-    peeled: frozenset[str] = frozenset(),
-) -> Iterator[tuple[str, str, str]]:
-    """Lower each bucket as `(bucket, origin, pattern)`.
+    claude_permissions: Mapping[str, Any] | None = None,
+    *,
+    asks: bool = True,
+) -> OwnedFile:
+    """The `shell-unwrap.json` at `path`: the command rules as written, which
+    shell-unwrap matches against every command zsh will run; what it judges
+    beyond them (the wrappers that carry an allow with their transparent
+    options, the harmless assignments, the shell options a script may set, what
+    to do with a command it cannot judge only because of how it is written, and
+    whether a command that would prompt is denied instead); and
+    `claude_permissions`, a Claude `permissions` object whose path rules judge
+    redirects, for a host that has no Claude settings. Without `asks`, the deny
+    rules only. Empty parts are left out."""
 
-    `origin` names the step that produced the pattern, for the audit. An ask
-    or deny also lands with a hole for any options before its subcommand, and
-    behind each declared wrapper the target does not peel: `peeled` are the
-    wrapper prefixes it strips before it matches an ask or deny. An allow
-    carries over only its command's
-    option vocabulary and gets no wrapper form, since a blanket `env *` would
-    allow any payload the wrapper carries.
-    """
+    def filled(part: Mapping[str, Any]) -> dict[str, Any]:
+        return {key: value for key, value in part.items() if value}
+
     commands = permissions.commands
-    wrapped = [
-        (wrapper, prefix)
-        for wrapper in permissions.wrappers
-        for prefix in wrapper_prefixes(wrapper)
-    ]
-    for bucket, rules in commands.buckets:
-        # Under `unmatched: allow` an allow decides nothing on either glob
-        # target: the blanket allow already covers it, and it never outranks
-        # an ask or deny.
-        if bucket == "allow" and permissions.unmatched == "allow":
-            continue
-        guard = bucket != "allow"
-        for rule in rules:
-            options = ANY_OPTIONS if guard else commands.option_tokens(rule.command)
-            for origin, patterns in (
-                ("base", lower(rule, (), "")),
-                ("option", lower(rule, options, "")),
-            ):
-                yield from ((bucket, origin, pattern) for pattern in patterns)
-            if guard:
-                for origin, prefix in wrapped:
-                    if prefix not in peeled:
-                        yield from (
-                            (bucket, origin, pattern)
-                            for pattern in lower(rule, options, prefix)
-                        )
-
-
-def deny_reasons(
-    permissions: PermissionSource,
-    entries: Callable[[PermissionSource], Iterable[tuple[str, str, str]]],
-) -> dict[str, str]:
-    """Each pattern `entries` emits for a deny rule that carries a reason, to
-    that reason."""
-    commands = permissions.commands
-    reasons: dict[str, str] = {}
-    for rule in commands.deny:
-        if rule.reason is None:
-            continue
-        alone = permissions.model_copy(
-            update={
-                "commands": commands.model_copy(
-                    update={"allow": (), "ask": (), "deny": (rule,)}
-                )
-            }
-        )
-        for _bucket, _origin, pattern in entries(alone):
-            reasons.setdefault(pattern, rule.reason)
-    return reasons
-
-
-# shell-unwrap's plugin and hook read deny reasons from the target's root.
-UNWRAP_REASONS = Path("shell-unwrap.json")
-
-
-def unwrap_policy(permissions: PermissionSource) -> dict[str, Any]:
-    """What shell-unwrap judges beyond the rules: the wrappers that carry an
-    allow with their transparent options, the harmless assignments, the shell
-    options a script may set, what to do with a command it cannot judge only
-    because of how it is written, and whether a command that would prompt is
-    denied instead; empty parts left out."""
-    policy = {
-        "wrappers": {
-            name: list(options) for name, options in permissions.wrappers.items()
-        },
-        "assignments": list(permissions.assignments),
-        "shell_options": list(permissions.shell_options),
-        "restructure": permissions.restructure,
-        "prompts": permissions.prompts,
+    rules = {
+        bucket: [
+            rule.model_dump(mode="json", exclude_defaults=True) for rule in bucket_rules
+        ]
+        for bucket, bucket_rules in commands.buckets
+        if asks or bucket == "deny"
     }
-    return {key: value for key, value in policy.items() if value}
-
-
-def unwrap_reasons_file(
-    root: Path,
-    permissions: PermissionSource,
-    entries: Callable[[PermissionSource], Iterable[tuple[str, str, str]]],
-) -> list[OwnedFile]:
-    """The reasons and policy file of Claude's hook, which reads its rules
-    from Claude's settings, or nothing when there is neither."""
-    extras = {
-        "reasons": deny_reasons(permissions, entries),
-        "policy": unwrap_policy(permissions),
-    }
-    if not (extras := {key: value for key, value in extras.items() if value}):
-        return []
-    text = json.dumps(extras, indent=2, sort_keys=True) + "\n"
-    return [OwnedFile(root / UNWRAP_REASONS, text.encode(), root)]
+    allowed = sorted({rule.command for rule in commands.allow}) if asks else []
+    document = filled(
+        {
+            "commands": filled(
+                {
+                    **rules,
+                    "options": filled(
+                        {name: list(commands.option_tokens(name)) for name in allowed}
+                    ),
+                    "secret_names": list(permissions.secret_names),
+                    "unmatched": asks and permissions.unmatched == "allow" and "allow",
+                }
+            ),
+            "policy": filled(
+                {
+                    "wrappers": {
+                        name: list(options)
+                        for name, options in permissions.wrappers.items()
+                    },
+                    "assignments": list(permissions.assignments),
+                    "shell_options": list(permissions.shell_options),
+                    "restructure": permissions.restructure,
+                    "prompts": permissions.prompts,
+                }
+            ),
+            "permissions": claude_permissions,
+        }
+    )
+    text = json.dumps(document, indent=2, sort_keys=True) + "\n"
+    return OwnedFile(path, text.encode(), manifest_root)
 
 
 # shell-unwrap's hook: one Go binary, the Antigravity, Claude, and Codex hooks
@@ -418,21 +282,6 @@ def unwrap_binary_path() -> Path:
     return binary
 
 
-@functools.cache
-def unwrap_peeled_prefixes() -> frozenset[str]:
-    """The prefixes of every wrapper shell-unwrap says it sees through. Its
-    hook and its OpenCode plugin peel those for their guards whatever the
-    policy, so a guard copy behind one is dead."""
-    listed = subprocess.run(
-        [unwrap_binary_path(), "wrappers"], capture_output=True, text=True, check=True
-    )
-    return frozenset(
-        prefix
-        for wrapper in json.loads(listed.stdout)
-        for prefix in wrapper_prefixes(wrapper)
-    )
-
-
 def unwrap_binary(script: Path, manifest_root: Path) -> OwnedFile:
     """The shell-unwrap binary, installed at `script`."""
     return OwnedFile(
@@ -489,92 +338,3 @@ def pre_tool_hook(matcher: str, command: str) -> dict[str, Any]:
             {"type": "command", "command": command, "timeout": UNWRAP_TIMEOUT_SECONDS}
         ],
     }
-
-
-def unwrap_rules_file(
-    path: Path,
-    manifest_root: Path,
-    permissions: PermissionSource,
-    entries: Callable[[PermissionSource], Iterable[tuple[str, str, str]]],
-    *,
-    asks: bool,
-) -> OwnedFile | None:
-    """The `shell-unwrap.json` a hook reads beside itself, or None when nothing
-    is guarded: the guards as Claude `Bash(...)` patterns, whose matching the
-    hook shares, and the denies' reasons. Without `asks`, the deny rules only."""
-    buckets = bucket_patterns(entries(permissions))
-    guards = {
-        "deny": [*buckets["deny"], *secret_name_variants(permissions.secret_names)]
-    }
-    if asks:
-        guards["ask"] = buckets["ask"]
-    if not any(guards.values()):
-        return None
-    rules = {
-        bucket: [f"Bash({pattern})" for pattern in patterns]
-        for bucket, patterns in guards.items()
-    }
-    return unwrap_rules(path, manifest_root, rules, permissions, entries)
-
-
-def unwrap_rules(
-    path: Path,
-    manifest_root: Path,
-    rules: Mapping[str, Any],
-    permissions: PermissionSource,
-    entries: Callable[[PermissionSource], Iterable[tuple[str, str, str]]],
-) -> OwnedFile:
-    """The `shell-unwrap.json` with `rules`, a Claude `permissions` object,
-    the denies' reasons, and the policy."""
-    document: dict[str, Any] = {
-        "permissions": rules,
-        "reasons": deny_reasons(permissions, entries),
-    }
-    if policy := unwrap_policy(permissions):
-        document["policy"] = policy
-    text = json.dumps(document, indent=2, sort_keys=True) + "\n"
-    return OwnedFile(path, text.encode(), manifest_root)
-
-
-def _glob(pattern: str) -> re.Pattern[str]:
-    return re.compile(".*".join(map(re.escape, pattern.split("*"))), re.DOTALL)
-
-
-def _uncovered(patterns: list[str]) -> list[str]:
-    """Drop each pattern another one in the bucket already matches.
-
-    A `*`-only glob covers another when it matches that one's text with each
-    `*` read as a literal: its own `*` then absorbs whatever the other's
-    stands for. Only a glob with a `*` before a word, as a `text` rule
-    emits (`kubectl get secret*yaml*`), spans what token rules spell out,
-    so only those are tried. An equivalent pair keeps both.
-    """
-    wide = [
-        (pattern, max(pattern.split("*"), key=len), _glob(pattern))
-        for pattern in patterns
-        if re.search(r"\*[^\s*]", pattern)
-    ]
-    return [
-        pattern
-        for pattern in patterns
-        if not any(
-            other != pattern
-            and literal in pattern
-            and glob.fullmatch(pattern)
-            and not _glob(pattern).fullmatch(other)
-            for other, literal, glob in wide
-        )
-    ]
-
-
-def bucket_patterns(entries: Iterable[tuple[str, str, str]]) -> dict[str, list[str]]:
-    """Each bucket's distinct glob patterns, minus those another one covers.
-
-    A covered pattern decides nothing: whatever it matches, the pattern that
-    covers it matches with the same decision, and on OpenCode, whose last
-    match wins, from the same contiguous bucket.
-    """
-    patterns: dict[str, dict[str, None]] = {"allow": {}, "ask": {}, "deny": {}}
-    for bucket, _, pattern in entries:
-        patterns[bucket][pattern] = None
-    return {bucket: _uncovered(list(emitted)) for bucket, emitted in patterns.items()}
