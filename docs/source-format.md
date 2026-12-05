@@ -257,6 +257,18 @@ patterns, matching at any depth, or `~/` home paths; each target receives
 them in every anchor it checks a file by. `secret_names` deny any command
 that mentions them.
 
+The decisions each target can carry for a `tools` entry, by its own rules or
+through shell-unwrap; any other needs `omit: [tools]` on that target. The
+table is `TOOL_DECISIONS` in `src/coding_agents_sync/limits.py`.
+
+| Tool | Claude | Codex | OpenCode | Pi | Antigravity |
+| --- | --- | --- | --- | --- | --- |
+| `read` | any | allow | any | any | any |
+| `edit` | any | allow | any | any | any |
+| `write` | any | allow | any | any | any |
+| `webfetch` | any | allow | any | allow | any |
+| `websearch` | any | allow, deny | any | allow | any |
+
 A command rule is a token sequence: a string, split on whitespace, or a YAML
 list of literal tokens. A bare entry (`- git status`) allows, asks, or denies
 that prefix. A mapping sets `prefix` or `exact`, where an exact rule matches
@@ -266,12 +278,11 @@ In every rule string, `{a,b}` expands to its alternatives as a shell expands
 braces, so `gh pr {list,view}` is two rules and
 `tail: ['{-X,--method} {POST,PUT}']` is four sequences. Whitespace around an
 alternative is dropped, so a long group may wrap onto the next line. Tokens are portable
-literal argv tokens. A token may start with `~` to match the
-home-relative command text agents type; every target matches it literally and
-never expands it. Every target also receives a `~/` command under its absolute
-path, and shell-unwrap reads it under its `$HOME/` spelling too. shell-unwrap
-matches words with their quoting removed, so a quoted token needs no rule of
-its own. A token holds no colon, so a drive
+literal argv tokens. A token may start with `~/` to name a path below the home
+directory. shell-unwrap matches it however the command spells that path
+(`~/`, `$HOME/`, or absolute), and Codex's prefix rules hold the `~/` and the
+absolute spelling. shell-unwrap matches words with their quoting removed, so a
+quoted token needs no rule of its own. A token holds no colon, so a drive
 path such as `C:/` cannot be written; the one exception is the command `:`,
 the shell's no-op builtin.
 

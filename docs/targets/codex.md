@@ -121,7 +121,8 @@ Codex matches one flat argv by literal prefix and has no wildcard, so a rule
 projects as its head and each tail appended directly, bare and behind any
 declared wrapper. Codex reads a list token as alternatives for one position,
 so all wrappers share one lead token (`[["env", "nohup"], "security",
-"find-generic-password"]`), and patterns that differ only in their last token
+"find-generic-password"]`), a `~/` token stands beside its absolute path, the
+other spelling agents type, and patterns that differ only in their last token
 with the same decision and reason merge (`["git", "push", ["--force", "-f"]]`).
 A wrapper that takes arguments of its own (`timeout 5 …`) still falls through,
 because no prefix can skip them. Codex resolves an absolute program path to
@@ -141,7 +142,8 @@ permission set for its path rules. It runs as two `Bash` hooks in
 The `PermissionRequest` hook answers the prompt Codex shows when a command
 must leave the sandbox. It approves a command when an allow rule covers every
 command in it for every value zsh may run it with and no ask or deny may
-match, and refuses a denied one with the rule's reason. For anything else, and
+match, and refuses a denied one with the rule's reason. Each skill's bundled
+executables count as allowed, as on the other targets. For anything else, and
 when it cannot run, it prints nothing and Codex asks the user.
 
 The `PreToolUse` hook only denies, and carries the denies the prefix rules

@@ -1110,6 +1110,34 @@ class ModelPolicyTests(SyncCase):
             },
         )
 
+    def test_antigravity_hook_decides_web_search(self) -> None:
+        """Antigravity has no permission action for web search, so the hook
+        carries the decision; an allow is left to Antigravity."""
+        for websearch, expected in (
+            ("deny", "deny"),
+            ("ask", "force_ask"),
+            ("allow", "allow"),
+        ):
+            with self.subTest(websearch):
+                config_root, home = self.new_roots()
+                write_permissions(config_root, tools={"websearch": websearch})
+
+                run_sync(config_root=config_root, home=home)
+
+                hooks = load_json(home / ".gemini/config/hooks.json")
+                (hook,) = hooks["coding-agents"]["PreToolUse"]
+                self.assertRegex("search_web", f"^({hook['matcher']})$")
+                event = {"toolCall": {"name": "search_web", "args": {"query": "x"}}}
+                output = subprocess.run(
+                    hook["hooks"][0]["command"],
+                    shell=True,
+                    input=json.dumps(event),
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                ).stdout
+                self.assertEqual(json.loads(output)["decision"], expected)
+
 
 class NativeOwnershipTests(SyncCase):
     """A generated list owns its own entries; tool-added entries survive."""
@@ -2056,10 +2084,13 @@ class PermissionProjectionTests(SyncCase):
                 ["aws", "configure", "export-credentials"],
                 {"prefix": ["aws", "sso"], "reason": "use SSO"},
                 {"prefix": ["git", "push"], "tail": ["-f", "--force"]},
+                # Codex matches the text typed, so a home path has two spellings.
+                ["~/bin/wipe", "all"],
             ],
             wrappers=["nohup", "env"],
         )
         run_sync(config_root=config_root, home=home)
+        wipe = f'["~/bin/wipe", "{home.as_posix()}/bin/wipe"], "all"'
 
         self.assertEqual(
             (home / ".codex/rules/coding-agents.rules").read_text(),
@@ -2076,9 +2107,11 @@ class PermissionProjectionTests(SyncCase):
             'decision="prompt")\n'
             'prefix_rule(pattern=[["env", "nohup"], "git", "push", '
             '["--force", "-f"]], decision="forbidden")\n'
+            f'prefix_rule(pattern=[["env", "nohup"], {wipe}], decision="forbidden")\n'
             'prefix_rule(pattern=["git", "push"], decision="prompt")\n'
             'prefix_rule(pattern=["git", "push", ["--force", "-f"]], '
-            'decision="forbidden")\n',
+            'decision="forbidden")\n'
+            f'prefix_rule(pattern=[{wipe}], decision="forbidden")\n',
         )
 
     def test_local_command_fragments_merge_and_are_validated(self) -> None:
@@ -2781,17 +2814,41 @@ class SourceLoweringTests(SyncCase):
 
         run_sync(config_root=config_root, home=home)
 
-        commands = load_json(home / ".claude/shell-unwrap.json")["commands"]
-        allow = "\n".join(rule["command"] for rule in commands["allow"])
-        # Where Claude deploys the skill, the shared skills directory that holds
-        # the same files, and the canonical source.
-        for root in (".claude", ".agents"):
-            with self.subTest(root=root):
-                for base in (f"~/{root}", f"{home.as_posix()}/{root}"):
-                    self.assertIn(f"{base}/skills/runner/scripts/poll.sh", allow)
-        self.assertIn(f"{config_root.as_posix()}/skills/runner/scripts/poll.sh", allow)
-        # Only executables.
-        self.assertNotIn("notes.md", allow)
+        script = "skills/runner/scripts/poll.sh"
+        judged = shell_unwrap_judgments(
+            home,
+            [
+                # Where OpenCode deploys the skill, the shared skills directory
+                # that holds the same files, and the canonical source, in each
+                # spelling of a path below the home directory.
+                f"~/.config/opencode/{script}",
+                f"~/.agents/{script}",
+                f"$HOME/.agents/{script}",
+                f"{home.as_posix()}/.agents/{script}",
+                f"{config_root.as_posix()}/{script}",
+                # Only executables.
+                "~/.agents/skills/runner/notes.md",
+            ],
+        )
+
+        self.assertEqual(
+            [verdict["decision"] for verdict in judged.values()],
+            ["allow"] * 5 + ["ask"],
+        )
+        # Codex's PermissionRequest hook lets the script leave the sandbox.
+        config = tomllib.loads((home / ".codex/config.toml").read_text())
+        (request,) = config["hooks"]["PermissionRequest"]
+        event = {"tool_name": "Bash", "tool_input": {"command": f"~/.agents/{script}"}}
+        answer = subprocess.run(
+            request["hooks"][0]["command"],
+            shell=True,
+            input=json.dumps(event),
+            env={**os.environ, "HOME": str(home)},
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        self.assertIn('"behavior":"allow"', answer)
 
     def test_claude_and_opencode_agents_keep_their_native_fields(self) -> None:
         config_root, home = self.new_roots()

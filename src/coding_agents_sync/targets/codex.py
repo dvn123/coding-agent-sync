@@ -37,6 +37,7 @@ from .support import (
     mcp_tool_decisions,
     shared_skill,
     skill_fields,
+    with_skill_scripts,
 )
 
 
@@ -260,7 +261,7 @@ CODEX_DECISIONS: dict[str, Literal["prompt", "forbidden"]] = {
 
 
 def _command_rules(
-    permissions: PermissionSource | None,
+    permissions: PermissionSource | None, home: Path
 ) -> tuple[list[tuple[str, CodexPrefixRule]], list[Diagnostic]]:
     """Lower the ask and deny buckets to `prompt` and `forbidden` prefix rules.
 
@@ -275,11 +276,18 @@ def _command_rules(
     sandbox, while an unlisted command already runs inside it.
 
     Codex takes a list token as alternatives for one position, so the wrappers
-    share one lead token, and patterns that differ only in their last token
-    with the same decision and reason merge into one rule.
+    share one lead token, a `~/` token stands beside its absolute path, the
+    other spelling agents type, and patterns that differ only in their last
+    token with the same decision and reason merge into one rule.
     """
     if permissions is None:
         return [], []
+
+    def spellings(token: str) -> tuple[str, ...]:
+        if token.startswith("~/"):
+            return (token, f"{home.as_posix()}/{token[2:]}")
+        return (token,)
+
     diagnostics: list[Diagnostic] = []
     wrappers = sorted(permissions.wrappers)
     leads: list[tuple[str | tuple[str, ...], ...]] = [()]
@@ -297,9 +305,13 @@ def _command_rules(
                 continue
             head = (rule.command, *rule.subcommand)
             for *stem, last in [(*head, *tail) for tail in sorted(rule.tail)] or [head]:
+                spelled = tuple(
+                    names[0] if len(names) == 1 else names
+                    for names in map(spellings, stem)
+                )
                 for lead in leads:
-                    key = (decision, rule.reason, (*lead, *stem))
-                    lasts.setdefault(key, set()).add(last)
+                    key = (decision, rule.reason, (*lead, *spelled))
+                    lasts.setdefault(key, set()).update(spellings(last))
     rules = [
         (
             "permissions",
@@ -486,6 +498,9 @@ def compile_codex(ctx: SyncContext, sources: SourceBundle) -> Plan:
         {"codex": ("config.toml", "codex")},
     )
     root = em.root
+    # The allows only reach the PermissionRequest hook, which then lets a
+    # skill's script leave the sandbox unasked.
+    sources = with_skill_scripts(sources, "codex", root, ctx.home)
     globals_ = em.resolve(sources.globals[:1])
     # Codex has no rules directory: every rule joins the global instructions,
     # and a rule's native prefix rules join the generated rules file.
@@ -495,7 +510,7 @@ def compile_codex(ctx: SyncContext, sources: SourceBundle) -> Plan:
     rules = [
         (rule.source.path.name, item) for rule in rules_ for item in rule.native.rules
     ]
-    command_rules, issues = _command_rules(sources.permissions)
+    command_rules, issues = _command_rules(sources.permissions, ctx.home)
     em.diagnostics += issues
     if content := _rule_text([*rules, *command_rules]):
         em.file(RULES_FILE, content)

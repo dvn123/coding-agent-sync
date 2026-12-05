@@ -100,10 +100,9 @@ def with_skill_scripts(
     A skill's scripts are canonical source, so the agent that loads the skill
     may run them: from where `target` deploys the skill, from the shared
     `~/.agents/skills` and each target's own skills directory, which hold the
-    same files, and from the canonical source. Matchers compare the command as
-    typed, so both the home-relative and the absolute spelling are allowed; a
-    spelling that is not a portable token (a Windows drive, a space in the home
-    path) is left out.
+    same files, and from the canonical source. A root below the home directory
+    is written `~/`, which shell-unwrap matches in every spelling; a path that
+    is not a portable token (a Windows drive, a space) is left out.
     """
     if not (permissions := sources.permissions):
         return sources
@@ -116,14 +115,10 @@ def with_skill_scripts(
             (root / "skills", shared_skills_root(home), skill.source_dir.parent)
         )
         bases = [
-            base
+            f"~/{skills_root.relative_to(home).as_posix()}"
+            if skills_root.is_relative_to(home)
+            else skills_root.as_posix()
             for skills_root in roots
-            for base in (
-                (f"~/{skills_root.relative_to(home).as_posix()}",)
-                if skills_root.is_relative_to(home)
-                else ()
-            )
-            + (skills_root.as_posix(),)
         ]
         for relative in sorted(bundled_files(skill.source_dir)[1]):
             for base in bases:

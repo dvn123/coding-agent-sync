@@ -74,7 +74,7 @@ creates `mcp_config.json` empty, which the writer reads as an empty object.
 Antigravity resolves deny over ask over allow, as Claude does, and a
 `PreToolUse` hook can approve, ask, or deny a tool call. So the command and
 file policy is shell-unwrap's hook, registered as `coding-agents` in
-`hooks.json` for `run_command` and the file tools. The CLI loads it
+`hooks.json` for `run_command`, `search_web`, and the file tools. The CLI loads it
 (`antigravity.command-policy`); the App reads the same root, but no probe
 drives the App. It reads the command rules as the source writes them, the
 policy, and Claude's permission set for its path rules from
@@ -103,6 +103,7 @@ The CLI settings carry the rest; the App keeps its own preset:
 | `unmatched` | `agentMode: ""`, Default mode: Auto lets a reviewer model approve commands, and `accept-edits` approves an edit past an ask rule. The hook asks for a command no rule allows; `sandbox` asks too, as on a target without a sandbox, and `allow` reaches the hook as `unmatched` in its command rules |
 | `tools.read`, `edit`, `write` | the hook's path rules; a deny is also `read_file(*)` or `write_file(*)`. `edit` and `write` fold onto one decision, the stricter side winning |
 | `tools.webfetch` | `read_url(*)` with the decision |
+| `tools.websearch` | the hook, which denies a `search_web` call or asks before it: Antigravity has no permission action for web search |
 | `workspace.allow`, `ask`, `edit_ask` | the hook's path rules |
 | `workspace.deny`, `secret_paths` | the hook's path rules; an exact path or a directory is also a `read_file(<path>)` deny, which denies writing too, for a tool the hook does not know |
 | `secret_names` | the hook's deny rules |
@@ -113,9 +114,6 @@ unasked, past an ask rule there.
 `toolPermission` stays the user's. Its `always-proceed` approves every action
 no rule denies, asks included, while deny rules and the hook's denies still
 hold; the probes pin `request-review`, the default, through `--settings`.
-
-Web search has no permission action, so a `websearch` decision other than
-`allow` needs `omit: [tools]` (`antigravity.web-search-gate`).
 
 ## Patches
 

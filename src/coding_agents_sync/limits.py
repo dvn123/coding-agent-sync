@@ -12,9 +12,12 @@ from dataclasses import dataclass
 from typing import Any
 
 from .sources import (
+    PERMISSION_TOOLS,
     AgentSource,
     CommandSource,
+    Decision,
     PermissionSource,
+    PermissionTool,
     ToolName,
 )
 
@@ -37,35 +40,38 @@ def _delegated(command: CommandSource) -> bool:
     return bool(command.execution.agent or command.execution.subtask)
 
 
-def _codex_gated(permissions: PermissionSource) -> bool:
-    """A tool decision Codex cannot carry: everything but allow, and a websearch
-    deny, which disables the tool."""
-    return any(
-        decision != "allow" and (tool, decision) != ("websearch", "deny")
-        for tool, decision in permissions.tools.items()
-    )
+ANY: frozenset[Decision] = frozenset(("allow", "ask", "deny"))
+ALLOW: frozenset[Decision] = frozenset(("allow",))
+# The decisions each target can carry for each tool class, by a rule of its
+# own or through shell-unwrap's hook. The `tools` limitations below and the
+# matrix in docs/source-format.md both come from this table. Codex has no
+# per-tool gate and can only turn web search off; Pi has no web tool.
+TOOL_DECISIONS: dict[ToolName, dict[PermissionTool, frozenset[Decision]]] = {
+    "claude": dict.fromkeys(PERMISSION_TOOLS, ANY),
+    "codex": {
+        **dict.fromkeys(PERMISSION_TOOLS, ALLOW),
+        "websearch": frozenset(("allow", "deny")),
+    },
+    "opencode": dict.fromkeys(PERMISSION_TOOLS, ANY),
+    "pi": {
+        **dict.fromkeys(PERMISSION_TOOLS, ANY),
+        "webfetch": ALLOW,
+        "websearch": ALLOW,
+    },
+    "antigravity": dict.fromkeys(PERMISSION_TOOLS, ANY),
+}
 
 
-def _directories(permissions: PermissionSource) -> bool:
-    workspace = permissions.workspace
-    return bool(
-        workspace.allow
-        or workspace.ask
-        or workspace.deny
-        or workspace.edit_ask
-        or workspace.unmatched != "ask"
+def _uncarried(target: ToolName) -> Callable[[PermissionSource], bool]:
+    """Whether a permission source gives a tool a decision `target` cannot
+    carry."""
+    carried = TOOL_DECISIONS[target]
+    return lambda permissions: any(
+        decision not in carried[tool] for tool, decision in permissions.tools.items()
     )
 
 
 LIMITATIONS = (
-    Limitation(
-        "antigravity",
-        PermissionSource,
-        "tools",
-        "Antigravity has no permission action for web search.",
-        lambda permissions: permissions.tools.get("websearch", "allow") != "allow",
-        probe="antigravity.web-search-gate",
-    ),
     Limitation(
         "antigravity",
         CommandSource,
@@ -113,7 +119,7 @@ LIMITATIONS = (
         "tools",
         "Codex allows every tool and has no per-tool ask or deny channel; only "
         "web search can be turned off.",
-        _codex_gated,
+        _uncarried("codex"),
         probe="codex.tool-gates",
     ),
     Limitation(
@@ -156,11 +162,7 @@ LIMITATIONS = (
         "tools",
         "Pi has no built-in web tools, so a webfetch or websearch decision "
         "other than allow has nothing to gate.",
-        lambda permissions: any(
-            decision != "allow"
-            for tool, decision in permissions.tools.items()
-            if tool in {"webfetch", "websearch"}
-        ),
+        _uncarried("pi"),
         probe="pi.web-tools",
     ),
 )

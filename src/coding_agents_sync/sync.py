@@ -18,7 +18,7 @@ from .output.writer import (
     write_plan,
 )
 from .preview import plan_diff
-from .sources import load_sources, with_home_paths
+from .sources import load_sources
 from .targets import (
     compile_antigravity,
     compile_claude,
@@ -59,10 +59,6 @@ def run_sync(
 ) -> tuple[Path, ...]:
     ctx = SyncContext(config_root=config_root, home=home)
     sources = load_sources(ctx.config_root)
-    if sources.permissions is not None:
-        sources = sources.model_copy(
-            update={"permissions": with_home_paths(sources.permissions, home)}
-        )
     plan = merge_plans(
         compile_claude(ctx, sources),
         compile_opencode(ctx, sources),

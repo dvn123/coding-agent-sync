@@ -55,10 +55,9 @@ Unique = AfterValidator(_unique)
 # Non-empty, without leading or trailing whitespace, on one line.
 type Line = Annotated[str, StringConstraints(pattern=r"^\S(?:.*\S)?$")]
 type NonEmpty = Annotated[str, StringConstraints(min_length=1)]
-# One literal argv token. The alphabet includes ~ so a rule can match
-# home-relative command text exactly as the agent types it
-# (`~/.config/tool/run.sh`); tokens are compared literally and the tilde is
-# never expanded by any target.
+# One literal argv token. The alphabet includes ~ so a rule can name a path
+# below the home directory (`~/.config/tool/run.sh`); shell-unwrap matches it
+# however the command spells that path.
 type Token = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_./,@%+=~-]+$")]
 # A command is a token or the shell's no-op builtin `:`. A colon stays out of
 # the token alphabet so a drive path such as `C:/` cannot be written, and only
@@ -328,6 +327,7 @@ def describe_rule(rule: CommandPermission) -> str:
 
 
 type PermissionTool = Literal["read", "edit", "write", "webfetch", "websearch"]
+PERMISSION_TOOLS: tuple[PermissionTool, ...] = get_args(PermissionTool.__value__)
 # A Windows directory outside the home, forward-slashed like every other path.
 WINDOWS_DRIVE = re.compile(r"[A-Za-z]:/")
 type Directory = Annotated[
@@ -732,51 +732,6 @@ def load_permissions(root: Path, local_root: Path | None = None) -> PermissionSo
         **dict(policy),
         paths=(policy_path, *rule_paths, *local_paths),
         commands=commands,
-    )
-
-
-def with_home_paths(permissions: PermissionSource, home: Path) -> PermissionSource:
-    """Each rule holding a `~/` token also with its tokens under the absolute
-    path, the other spelling agents type. A home outside the token alphabet,
-    such as a Windows drive's `C:/`, cannot be written in a rule and gets
-    none."""
-    prefix = f"{home.as_posix()}/"
-    if not re.fullmatch(r"[A-Za-z0-9_./,@%+=~-]+", prefix):
-        return permissions
-    commands = permissions.commands
-
-    def absolute(token: str) -> str:
-        return prefix + token[2:] if token.startswith("~/") else token
-
-    def home_relative(rule: CommandPermission) -> bool:
-        tokens = (rule.command, *rule.subcommand, *(t for s in rule.tail for t in s))
-        return any(token.startswith("~/") for token in tokens)
-
-    def twinned(rules: tuple[CommandPermission, ...]) -> tuple[CommandPermission, ...]:
-        return (
-            *rules,
-            *(
-                rule.model_copy(
-                    update={
-                        "command": absolute(rule.command),
-                        "subcommand": tuple(map(absolute, rule.subcommand)),
-                        "tail": tuple(tuple(map(absolute, s)) for s in rule.tail),
-                    }
-                )
-                for rule in rules
-                if home_relative(rule)
-            ),
-        )
-
-    return permissions.model_copy(
-        update={
-            "commands": commands.model_copy(
-                update={
-                    bucket: twinned(getattr(commands, bucket))
-                    for bucket in ("allow", "ask", "deny")
-                }
-            )
-        }
     )
 
 

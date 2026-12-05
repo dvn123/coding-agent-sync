@@ -59,11 +59,13 @@ AGENT_DENIES: dict[AgentTool, tuple[str, ...]] = {
     "websearch": ("search_web",),
     "delegate": ("invoke_subagent",),
 }
-# The tools shell-unwrap's hook decides: the shell, and each tool that reads
-# or writes the file or directory one argument names. The CLI's file tools
-# are the first three; the rest are the App's.
+# The tools shell-unwrap's hook decides: the shell, web search, which no
+# permission action of Antigravity's own names, and each tool that reads or
+# writes the file or directory one argument names. The CLI's file tools are
+# the first three; the rest are the App's.
 HOOK_TOOLS = (
     "run_command",
+    "search_web",
     "read_file",
     "write_file",
     "edit_file",
@@ -97,8 +99,8 @@ def _unwrap_hook(
     tools: Mapping[PermissionTool, Decision],
 ) -> None:
     """shell-unwrap's hook and the rules it reads beside itself: the command
-    rules, and Claude's permission set for its path rules. It decides every
-    command and every file tool's call."""
+    rules, and Claude's permission set for its path and web search rules. It
+    decides every command, web search, and file tool's call."""
     script = em.root / UNWRAP_HOOK_PATH
     # An undecided read or edit is allowed here, as it is for the web tools
     # below; the path rules take a decision to allow the workspace.
