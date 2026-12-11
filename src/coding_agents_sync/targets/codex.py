@@ -1,4 +1,6 @@
 import shlex
+import sys
+from collections import Counter
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Annotated, Any, Literal
@@ -405,7 +407,33 @@ def _agent_toml(
 
 
 PROFILE = "coding-agents"
+LINUX = sys.platform == "linux"
+GLOB_SCAN_MAX_DEPTH = 8
 RULES_FILE = Path("rules/coding-agents.rules")
+
+
+def _secret_denies(home: Path, paths: tuple[str, ...]) -> dict[str, str]:
+    denies: dict[str, str] = {}
+    roots = Counter(path.split("/", 2)[1] for path in paths if path.startswith("~/"))
+    for path in paths:
+        if path.startswith("**/"):
+            denies[str(home / path) if LINUX else f"/{path}"] = "deny"
+            continue
+        relative = path.removeprefix("~/")
+        target = home / relative
+        # Two literal denies below a missing directory can make bwrap mount
+        # the same placeholder twice. An exact glob resolves at sandbox start.
+        name = target.name
+        if (
+            LINUX
+            and "/" in relative
+            and roots[relative.partition("/")[0]] > 1
+            and not any(char in relative for char in "*?[")
+            and name[:1] not in "!^\\"
+        ):
+            target = target.with_name(f"[{name[0]}]{name[1:]}")
+        denies[str(target)] = "deny"
+    return denies
 
 
 def _permission_profile(
@@ -425,8 +453,7 @@ def _permission_profile(
     def absolute(path: str) -> str:
         if path.startswith("~/"):
             return str(em.ctx.home / path.removeprefix("~/"))
-        # A `**/` secret path matches at any depth anywhere.
-        return f"/{path}" if path.startswith("**/") else path
+        return path
 
     # Every directory is writable when the policy allows unmatched ones;
     # otherwise only the listed ones. Deny entries hold either way.
@@ -440,14 +467,20 @@ def _permission_profile(
     )
     # Codex cannot ask, so a directory whose edits ask is read-only; a more
     # specific entry outranks the writable root around it.
-    filesystem = {
+    denied = (*permissions.workspace.deny, *permissions.secret_paths)
+    filesystem: dict[str, Any] = {
         **writable,
         **{absolute(path): "read" for path in permissions.workspace.edit_ask},
-        **{
-            absolute(path): "deny"
-            for path in (*permissions.workspace.deny, *permissions.secret_paths)
-        },
+        **{absolute(path): "deny" for path in permissions.workspace.deny},
+        **_secret_denies(em.ctx.home, permissions.secret_paths),
     }
+    if LINUX and any("**" in path for path in denied):
+        # Bubblewrap refuses glob scans from / even with a depth cap. Cover
+        # projects outside home and restart the depth budget at each project.
+        filesystem["glob_scan_max_depth"] = GLOB_SCAN_MAX_DEPTH
+        project = {path: "deny" for path in denied if path.startswith("**/")}
+        if project:
+            filesystem[":project_roots"] = project
     em.set("codex", ("default_permissions",), selected)
     em.set_each(
         "codex",

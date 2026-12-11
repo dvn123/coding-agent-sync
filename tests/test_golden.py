@@ -14,7 +14,7 @@ import pytest
 from inline_snapshot import external_file, snapshot
 
 from coding_agents_sync import run_sync
-from coding_agents_sync.targets import permissions
+from coding_agents_sync.targets import codex, permissions
 
 FIXTURE_ROOT = Path(__file__).parent / "fixtures/config_root"
 GOLDEN = Path(__file__).parent / "golden"
@@ -65,7 +65,11 @@ def compiled_tree(tmp_path: Path) -> dict[str, str]:
     return texts
 
 
-def test_fixture_compiles_to_the_golden_tree(tmp_path: Path) -> None:
+def test_fixture_compiles_to_the_golden_tree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Pin native recursive glob support; test_sync covers Linux expansion.
+    monkeypatch.setattr(codex, "LINUX", False)
     outputs = compiled_tree(tmp_path)
 
     assert list(outputs) == snapshot(

@@ -174,8 +174,13 @@ selected by `default_permissions`:
   writable root around it.
 - `secret_paths` and `workspace.deny` directories become `deny` entries, which
   block reads as well as writes inside the sandbox. A `**/` path becomes the
-  absolute glob `/**/…`, which macOS enforces natively; Linux warns that an
-  unbounded `**` needs `glob_scan_max_depth`.
+  absolute glob `/**/…` on macOS. Linux refuses scans from `/`, even with
+  a depth cap. There the compiler anchors `**/…` under the user's home and
+  `:project_roots` and sets `glob_scan_max_depth = 8` for recursive denies.
+  Files outside those roots or beyond the scan depth can escape these globs.
+  When several paths share a top-level home directory, Linux uses exact
+  globs such as `[a]uth` for nested literals. This avoids duplicate bubblewrap
+  mounts when a shared parent does not exist at sandbox startup.
 - `tools` decisions of `allow` are Codex's own behaviour and owe nothing. A
   `websearch: deny` becomes `web_search = "disabled"`, which removes the tool
   from the request (the `codex.config` probe pins both modes); any other `ask`

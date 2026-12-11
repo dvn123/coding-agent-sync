@@ -11,6 +11,7 @@ import unittest
 from collections.abc import Iterable
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 import yaml
 from pydantic import ValidationError
@@ -1695,6 +1696,26 @@ class PermissionProjectionTests(SyncCase):
             {str(home / ".aws/credentials"): "deny"},
         )
 
+    @mock.patch("coding_agents_sync.targets.codex.LINUX", True)
+    def test_codex_linux_denies_siblings_without_duplicate_mounts(self) -> None:
+        config_root, home = self.new_roots()
+        write_permissions(
+            config_root,
+            secret_paths=["~/cloud/auth", "~/cloud/token", "~/cache/**"],
+        )
+        run_sync(config_root=config_root, home=home)
+        codex = tomllib.loads((home / ".codex/config.toml").read_text())
+        self.assertEqual(
+            codex["permissions"]["coding-agents"]["filesystem"],
+            {
+                str(home / "cloud/[a]uth"): "deny",
+                str(home / "cloud/[t]oken"): "deny",
+                str(home / "cache/**"): "deny",
+                "glob_scan_max_depth": 8,
+            },
+        )
+
+    @mock.patch("coding_agents_sync.targets.codex.LINUX", True)
     def test_denied_paths_reach_every_anchor_each_target_checks(self) -> None:
         """Claude anchors a bare pattern at the cwd, so `**/x` goes root
         absolute. OpenCode checks files inside the session directory by their
@@ -1724,7 +1745,7 @@ class PermissionProjectionTests(SyncCase):
         self.assertIn("Edit(~/Developer/**)", claude["permissions"]["allow"])
         self.assertNotIn("Read(//**)", claude["permissions"]["allow"])
         # Codex selects a profile on its workspace sandbox: allowed
-        # directories are written, denied paths unreadable at any depth.
+        # directories are writable, recursive scans start below the root.
         codex = tomllib.loads((home / ".codex/config.toml").read_text())
         self.assertEqual(codex["default_permissions"], "coding-agents")
         self.assertNotIn("approval_policy", codex)
@@ -1739,7 +1760,9 @@ class PermissionProjectionTests(SyncCase):
                 "filesystem": {
                     str(home / "Developer"): "write",
                     str(home / ".ssh"): "deny",
-                    "/**/.env": "deny",
+                    str(home / "**/.env"): "deny",
+                    ":project_roots": {"**/.env": "deny"},
+                    "glob_scan_max_depth": 8,
                     str(home / ".aws/credentials"): "deny",
                 },
             },
