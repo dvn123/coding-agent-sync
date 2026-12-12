@@ -30,6 +30,7 @@ from ..sources import (
     Decision,
     Effort,
     McpServerSource,
+    PermissionSource,
     PermissionTool,
     SourceBundle,
     StrictModel,
@@ -239,12 +240,11 @@ def unwrap_policy_file(
     path: Path,
     manifest_root: Path,
     sources: SourceBundle,
+    permissions: PermissionSource,
     tools: Mapping[PermissionTool, Decision],
 ) -> OwnedFile:
     """The `shell-unwrap.json` of a host with no Claude settings: the command
     rules and policy, with Claude's permission set for its path rules."""
-    permissions = sources.permissions
-    assert permissions is not None
     rules = {
         pointer[1]: value
         for pointer, value in permission_values(
@@ -412,6 +412,24 @@ def _optional_servers(
     )
 
 
+def _emit_agents(em: Emitter, sources: SourceBundle) -> None:
+    for item in em.resolve(sources.agents, ClaudeAgentNative):
+        agent, native = item.source, item.native
+        policy = em.model_policy(sources, item, ("model", "effort"))
+        if policy is not None:
+            native = native.model_copy(
+                update={"model": policy.model or "inherit", "effort": policy.effort}
+            )
+        meta = em.meta(
+            agent.path,
+            _agent_meta(agent, native, policy),
+            # The portable deny list and the native one land as one list.
+            native.model_copy(update={"disallowed_tools": None}),
+            item.raw,
+        )
+        em.file(f"agents/{agent.path.name}", markdown(meta, agent.body))
+
+
 def compile_claude(ctx: SyncContext, sources: SourceBundle) -> Plan:
     em = Emitter(
         ctx,
@@ -448,21 +466,7 @@ def compile_claude(ctx: SyncContext, sources: SourceBundle) -> Plan:
             canonical["context"] = "fork"
         meta = em.meta(command.path, canonical, item.native, item.raw)
         em.trees.append(command_tree(command, root / "skills", meta))
-    for item in em.resolve(sources.agents, ClaudeAgentNative):
-        agent, native = item.source, item.native
-        policy = em.model_policy(sources, item, ("model", "effort"))
-        if policy is not None:
-            native = native.model_copy(
-                update={"model": policy.model or "inherit", "effort": policy.effort}
-            )
-        meta = em.meta(
-            agent.path,
-            _agent_meta(agent, native, policy),
-            # The portable deny list and the native one land as one list.
-            native.model_copy(update={"disallowed_tools": None}),
-            item.raw,
-        )
-        em.file(f"agents/{agent.path.name}", markdown(meta, agent.body))
+    _emit_agents(em, sources)
     permissions = sources.permissions
     tools = em.folded_tools(permissions)
     script = root / UNWRAP_HOOK_PATH

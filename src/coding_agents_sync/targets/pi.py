@@ -14,14 +14,16 @@ from typing import Any, Literal
 
 from pydantic import Field
 
-from ..ir import applies_to
+from ..ir import Resolved, applies_to
 from ..models import SyncContext
 from ..output.patches import PatchError, display_pointer, touches
 from ..output.plan import Diagnostic, OwnedFile, OwnedTree, Plan
 from ..sources import (
+    AgentSource,
     AgentTool,
     Decision,
     McpServerSource,
+    PermissionSource,
     PermissionTool,
     SkillSource,
     SourceBundle,
@@ -137,14 +139,13 @@ UNWRAP_ROOT = Path("extensions/shell-unwrap")
 def _unwrap_extension(
     root: Path,
     sources: SourceBundle,
+    permissions: PermissionSource,
     tools: Mapping[PermissionTool, Decision],
     readable: list[Path],
 ) -> list[OwnedFile]:
     """The extension, its binary, and its rules. `readable` are the
     directories Pi itself reads with the `read` tool, such as a skill's files,
     which no source rule covers."""
-    permissions = sources.permissions
-    assert permissions is not None
     rules = {
         pointer[1]: value
         for pointer, value in permission_values(
@@ -200,6 +201,38 @@ def _pi_server(server: McpServerSource, fields: dict[str, Any]) -> dict[str, Any
     }
 
 
+def _emit_agents(
+    em: Emitter, sources: SourceBundle
+) -> list[Resolved[AgentSource, PiAgentNative]]:
+    """Each agent's file; the resolved agents decide which packages Pi needs."""
+    agents = em.resolve(sources.agents, PiAgentNative)
+    for item in agents:
+        agent, native = item.source, item.native
+        thinking = agent.effort
+        if policy := em.model_policy(sources, item, ("model", "thinking")):
+            native = native.model_copy(update={"model": policy.model})
+            thinking = policy.effort
+        if agent.deny:
+            denied = {
+                surface: decision
+                for entry in agent.deny
+                for surface, decision in PI_AGENT_DENIES[entry].items()
+            }
+            native = native.model_copy(
+                update={"permission": {**(native.permission or {}), **denied}}
+            )
+        canonical: dict[str, Any] = {"description": agent.description}
+        if native.tools is None:
+            canonical["tools"] = list(PI_AGENT_TOOLS)
+        if thinking:
+            canonical["thinking"] = thinking
+        if agent.background:
+            canonical["run_in_background"] = True
+        meta = em.meta(agent.path, canonical, native, item.raw)
+        em.file(f"agents/{agent.path.name}", markdown(meta, agent.body))
+    return agents
+
+
 def compile_pi(ctx: SyncContext, sources: SourceBundle) -> Plan:
     em = Emitter(
         ctx,
@@ -238,31 +271,7 @@ def compile_pi(ctx: SyncContext, sources: SourceBundle) -> Plan:
             command.path, {"description": command.description}, item.native, item.raw
         )
         em.file(f"prompts/{command.path.name}", markdown(meta, command.body))
-    agents = em.resolve(sources.agents, PiAgentNative)
-    for item in agents:
-        agent, native = item.source, item.native
-        thinking = agent.effort
-        if policy := em.model_policy(sources, item, ("model", "thinking")):
-            native = native.model_copy(update={"model": policy.model})
-            thinking = policy.effort
-        if agent.deny:
-            denied = {
-                surface: decision
-                for entry in agent.deny
-                for surface, decision in PI_AGENT_DENIES[entry].items()
-            }
-            native = native.model_copy(
-                update={"permission": {**(native.permission or {}), **denied}}
-            )
-        canonical: dict[str, Any] = {"description": agent.description}
-        if native.tools is None:
-            canonical["tools"] = list(PI_AGENT_TOOLS)
-        if thinking:
-            canonical["thinking"] = thinking
-        if agent.background:
-            canonical["run_in_background"] = True
-        meta = em.meta(agent.path, canonical, native, item.raw)
-        em.file(f"agents/{agent.path.name}", markdown(meta, agent.body))
+    agents = _emit_agents(em, sources)
     permissions = sources.permissions
     if permissions:
         em.resolve([permissions])
@@ -270,7 +279,7 @@ def compile_pi(ctx: SyncContext, sources: SourceBundle) -> Plan:
         if has_shared_skills:
             readable.append(shared_skills_root(ctx.home))
         em.files += _unwrap_extension(
-            root, sources, em.folded_tools(permissions), readable
+            root, sources, permissions, em.folded_tools(permissions), readable
         )
     servers = em.mcp_servers(sources)
     # The permission system is installed only for what the extension cannot

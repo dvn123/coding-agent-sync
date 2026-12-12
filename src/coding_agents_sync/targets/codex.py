@@ -357,16 +357,18 @@ def _command_rules(
 # hook answers that prompt where the rules are certain: it approves a command
 # an allow covers for every value, and refuses a denied one with the reason.
 # Anything else, a hook that cannot run included, leaves Codex to ask.
-def _unwrap_hook(em: Emitter, sources: SourceBundle) -> None:
+def _unwrap_hook(
+    em: Emitter, sources: SourceBundle, permissions: PermissionSource
+) -> None:
     """Both hooks, beside the binary and the rules they read."""
-    permissions = sources.permissions
-    assert permissions is not None
     script = em.root / UNWRAP_HOOK_PATH
     binary = shlex.quote(script.as_posix())
     tools, _ = fold_edit_write(permissions.tools, "Codex")
     em.files += [
         unwrap_binary(script, em.root),
-        unwrap_policy_file(script.with_suffix(".json"), em.root, sources, tools),
+        unwrap_policy_file(
+            script.with_suffix(".json"), em.root, sources, permissions, tools
+        ),
     ]
     deny = unwrap_command(
         binary, "codex", unwrap_unavailable("deny"), silent_in_bypass=True
@@ -522,6 +524,24 @@ def _mcp_tool_values(em: Emitter, servers: Servers) -> None:
         em.set("codex", ("mcp_servers", server, "disabled_tools"), tools)
 
 
+def _emit_agents(em: Emitter, sources: SourceBundle) -> None:
+    for item in em.resolve(sources.agents, CodexAgentNative):
+        agent, native = item.source, item.native
+        policy = em.model_policy(sources, item, ("model", "model_reasoning_effort"))
+        if policy is not None:
+            native = native.model_copy(
+                update={"model": policy.model, "model_reasoning_effort": policy.effort}
+            )
+        try:
+            content = _agent_toml(agent, native, item.raw)
+        except ValueError as exc:
+            em.error(str(exc), agent.path)
+            continue
+        em.file(f"agents/{agent.stem}.toml", content)
+        if item.raw:
+            em.warn("using unvalidated raw target fields", agent.path)
+
+
 def compile_codex(ctx: SyncContext, sources: SourceBundle) -> Plan:
     em = Emitter(
         ctx,
@@ -573,21 +593,7 @@ def compile_codex(ctx: SyncContext, sources: SourceBundle) -> Plan:
                 explicit_only=True,
             )
         )
-    for item in em.resolve(sources.agents, CodexAgentNative):
-        agent, native = item.source, item.native
-        policy = em.model_policy(sources, item, ("model", "model_reasoning_effort"))
-        if policy is not None:
-            native = native.model_copy(
-                update={"model": policy.model, "model_reasoning_effort": policy.effort}
-            )
-        try:
-            content = _agent_toml(agent, native, item.raw)
-        except ValueError as exc:
-            em.error(str(exc), agent.path)
-            continue
-        em.file(f"agents/{agent.stem}.toml", content)
-        if item.raw:
-            em.warn("using unvalidated raw target fields", agent.path)
+    _emit_agents(em, sources)
     # Codex discovers skills/ and agents/*.toml itself, so config.toml carries
     # no registration for them.
     selected = PROFILE
@@ -613,5 +619,5 @@ def compile_codex(ctx: SyncContext, sources: SourceBundle) -> Plan:
         )
     _mcp_tool_values(em, servers)
     if permissions:
-        _unwrap_hook(em, sources)
+        _unwrap_hook(em, sources, permissions)
     return em.plan(also_excluded=(RULES_FILE,))

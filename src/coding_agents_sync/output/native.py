@@ -272,6 +272,87 @@ def _surfaces(
     )
 
 
+def _foreign_items_by_pointer(
+    surface: _Surface,
+    document: MutableMapping[str, Any],
+    generated: Mapping[Pointer, Any],
+    previous_for_target: Mapping[Pointer, Ownership],
+) -> dict[Pointer, list[Any]]:
+    """The list items at each pointer that the compiler does not own, after
+    checking that no generated value was changed by hand."""
+    foreign: dict[Pointer, list[Any]] = {}
+    for pointer in previous_for_target.keys() | generated.keys():
+        present, current = get_value(document, pointer)
+        if not present:
+            continue
+        ownership = previous_for_target.get(pointer)
+        current = _plain(current)
+        if isinstance(current, list) and (
+            isinstance(ownership, OwnedItems)
+            or isinstance(generated.get(pointer), list)
+        ):
+            foreign[pointer] = _foreign_items(current, ownership)
+        elif ownership is None:
+            if current != _plain(generated[pointer]):
+                raise NativeConfigError(
+                    f"existing native value differs: {surface.target} "
+                    f"{display_pointer(pointer)}"
+                )
+        elif semantic_hash(current) not in {
+            ownership,
+            *((semantic_hash(generated[pointer]),) if pointer in generated else ()),
+        }:
+            raise NativeConfigError(
+                f"modified generated native path: {surface.target} "
+                f"{display_pointer(pointer)}"
+            )
+    for pointer, value in generated.items():
+        if pointer in foreign:
+            # An entry the compiler also generates is owned from now on.
+            generated_items = _plain(value)
+            foreign[pointer] = [
+                item for item in foreign[pointer] if item not in generated_items
+            ]
+    return foreign
+
+
+def _manifest_content(owned: dict[tuple[str, Pointer], Ownership]) -> bytes:
+    manifest = {
+        "entries": [
+            {
+                "target": target,
+                "pointer": display_pointer(pointer),
+                **(
+                    {"items": sorted(ownership.hashes)}
+                    if isinstance(ownership, OwnedItems)
+                    else {"patched": ownership.hash}
+                    if isinstance(ownership, PatchedValue)
+                    else {"hash": ownership}
+                ),
+            }
+            for (target, pointer), ownership in sorted(
+                owned.items(), key=lambda item: item[0]
+            )
+        ],
+    }
+    return (json.dumps(manifest, indent=2) + "\n").encode()
+
+
+def _generated_by_target(
+    surfaces: tuple[_Surface, ...], native_values: tuple[NativeValue, ...]
+) -> dict[str, dict[Pointer, Any]]:
+    values: dict[str, dict[Pointer, Any]] = {surface.target: {} for surface in surfaces}
+    for value in native_values:
+        generated = values[value.target]
+        if value.pointer in generated and generated[value.pointer] != value.value:
+            raise NativeConfigError(
+                f"duplicate generated native path: {value.target} "
+                f"{display_pointer(value.pointer)}"
+            )
+        generated[value.pointer] = value.value
+    return values
+
+
 def prepare_plan_native(
     *,
     config_root: Path,
@@ -281,16 +362,8 @@ def prepare_plan_native(
     """Reconcile a validated Plan without discovering target-specific surfaces."""
 
     surfaces = _surfaces(native_values, native_patches)
-    values: dict[str, dict[Pointer, Any]] = {surface.target: {} for surface in surfaces}
+    values = _generated_by_target(surfaces, native_values)
     patches: dict[str, list[Operation]] = {surface.target: [] for surface in surfaces}
-    for value in native_values:
-        generated = values[value.target]
-        if value.pointer in generated and generated[value.pointer] != value.value:
-            raise NativeConfigError(
-                f"duplicate generated native path: {value.target} "
-                f"{display_pointer(value.pointer)}"
-            )
-        generated[value.pointer] = value.value
     for patch in native_patches:
         patches[patch.target].extend(patch.operations)
 
@@ -326,39 +399,9 @@ def prepare_plan_native(
         }
         document = _parse(surface)
         original = _plain(document)
-        foreign: dict[Pointer, list[Any]] = {}
-        for pointer in previous_for_target.keys() | generated.keys():
-            present, current = get_value(document, pointer)
-            if not present:
-                continue
-            ownership = previous_for_target.get(pointer)
-            current = _plain(current)
-            if isinstance(current, list) and (
-                isinstance(ownership, OwnedItems)
-                or isinstance(generated.get(pointer), list)
-            ):
-                foreign[pointer] = _foreign_items(current, ownership)
-            elif ownership is None:
-                if current != _plain(generated[pointer]):
-                    raise NativeConfigError(
-                        f"existing native value differs: {surface.target} "
-                        f"{display_pointer(pointer)}"
-                    )
-            elif semantic_hash(current) not in {
-                ownership,
-                *((semantic_hash(generated[pointer]),) if pointer in generated else ()),
-            }:
-                raise NativeConfigError(
-                    f"modified generated native path: {surface.target} "
-                    f"{display_pointer(pointer)}"
-                )
-        for pointer, value in generated.items():
-            if pointer in foreign:
-                # An entry the compiler also generates is owned from now on.
-                generated_items = _plain(value)
-                foreign[pointer] = [
-                    item for item in foreign[pointer] if item not in generated_items
-                ]
+        foreign = _foreign_items_by_pointer(
+            surface, document, generated, previous_for_target
+        )
         for pointer in previous_for_target.keys() - generated.keys():
             if foreign.get(pointer):
                 apply_operations(
@@ -407,25 +450,7 @@ def prepare_plan_native(
                 owned[(surface.target, pointer)] = PatchedValue(semantic_hash(current))
         candidates.append(NativeCandidate(surface.path, content, changed))
 
-    manifest = {
-        "entries": [
-            {
-                "target": target,
-                "pointer": display_pointer(pointer),
-                **(
-                    {"items": sorted(ownership.hashes)}
-                    if isinstance(ownership, OwnedItems)
-                    else {"patched": ownership.hash}
-                    if isinstance(ownership, PatchedValue)
-                    else {"hash": ownership}
-                ),
-            }
-            for (target, pointer), ownership in sorted(
-                owned.items(), key=lambda item: item[0]
-            )
-        ],
-    }
-    manifest_content = (json.dumps(manifest, indent=2) + "\n").encode()
+    manifest_content = _manifest_content(owned)
     manifest_changed = (
         not manifest_path.exists() or manifest_path.read_bytes() != manifest_content
     )

@@ -114,7 +114,8 @@ def test_a_manifest_entry_of_the_removed_cursor_target_is_dropped(
 
     assert result.exit_code == 0, result.output
     targets = {entry["target"] for entry in json.loads(manifest.read_text())["entries"]}
-    assert "grok" in targets and "cursor-desktop" not in targets
+    assert "grok" in targets
+    assert "cursor-desktop" not in targets
 
 
 def test_local_patch_mode_override_and_check_drift(tmp_path: Path) -> None:

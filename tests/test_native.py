@@ -303,4 +303,5 @@ def test_atomic_native_write_uses_replace(
 
     monkeypatch.setattr(os, "replace", replace)
     write_bytes(path, b"new")
-    assert replaced and Path(replaced[0][1]) == path
+    assert replaced
+    assert Path(replaced[0][1]) == path

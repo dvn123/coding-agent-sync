@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -13,6 +14,7 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
+import pytest
 import yaml
 from pydantic import ValidationError
 
@@ -450,7 +452,7 @@ class RejectedSourceTests(SyncCase):
                     config_root, home = self.new_roots()
                     write_files(config_root, files)
 
-                    with self.assertRaisesRegex(error, pattern):
+                    with pytest.raises(error, match=pattern):
                         run_sync(config_root=config_root, home=home)
 
     def test_invalid_permission_sources_are_rejected(self) -> None:
@@ -574,7 +576,7 @@ class RejectedSourceTests(SyncCase):
                     config_root, home = self.new_roots()
                     write_files(config_root, files)
 
-                    with self.assertRaisesRegex(error, pattern):
+                    with pytest.raises(error, match=pattern):
                         run_sync(config_root=config_root, home=home)
 
     def test_invalid_rule_skill_command_and_mcp_sources_are_rejected(self) -> None:
@@ -619,8 +621,10 @@ class RejectedSourceTests(SyncCase):
                         "rules/old.md": "---\nkind: rule\n---\nbody\n",
                         "skills/old/SKILL.md": "---\nname: renamed\n---\nbody\n",
                     },
-                    r"(?s)invalid coding-agent source.*rules/old\.md"
-                    r".*skills/old/SKILL\.md",
+                    (
+                        r"(?s)invalid coding-agent source.*rules/old\.md"
+                        r".*skills/old/SKILL\.md"
+                    ),
                 ),
                 (
                     "codex rule with unknown fields",
@@ -718,7 +722,7 @@ class RejectedSourceTests(SyncCase):
                     config_root, home = self.new_roots()
                     write_files(config_root, files)
 
-                    with self.assertRaisesRegex(error, pattern):
+                    with pytest.raises(error, match=pattern):
                         run_sync(config_root=config_root, home=home)
 
     def test_disabling_a_server_moves_its_claude_entry_to_an_opt_in_file(self) -> None:
@@ -740,36 +744,30 @@ class RejectedSourceTests(SyncCase):
             return json.loads((home / ".claude.json").read_text()).get("mcpServers", {})
 
         run_sync(config_root=config_root, home=home)
-        self.assertEqual(
-            registered()["remote"],
-            {
-                "type": "http",
-                "url": "https://example.test/mcp",
-                "headers": {"X-Key": "${KEY}"},
-            },
-        )
-        self.assertFalse(opt_in.exists())
+        assert registered()["remote"] == {
+            "type": "http",
+            "url": "https://example.test/mcp",
+            "headers": {"X-Key": "${KEY}"},
+        }
+        assert not opt_in.exists()
 
         write(config_root / "mcp/remote.yaml", server + "enabled: false\n")
         run_sync(config_root=config_root, home=home)
-        self.assertNotIn("remote", registered())
-        self.assertEqual(
-            json.loads(opt_in.read_text()),
-            {
-                "mcpServers": {
-                    "remote": {
-                        "type": "http",
-                        "url": "https://example.test/mcp",
-                        "headers": {"X-Key": "${KEY}"},
-                    }
+        assert "remote" not in registered()
+        assert json.loads(opt_in.read_text()) == {
+            "mcpServers": {
+                "remote": {
+                    "type": "http",
+                    "url": "https://example.test/mcp",
+                    "headers": {"X-Key": "${KEY}"},
                 }
-            },
-        )
+            }
+        }
 
         write(config_root / "mcp/remote.yaml", server)
         run_sync(config_root=config_root, home=home)
-        self.assertIn("remote", registered())
-        self.assertFalse(opt_in.exists())
+        assert "remote" in registered()
+        assert not opt_in.exists()
 
     def test_patch_cannot_contribute_command_permissions(self) -> None:
         """Command decisions have one writer, so the patch route is closed."""
@@ -777,16 +775,20 @@ class RejectedSourceTests(SyncCase):
         write_permissions(config_root, allow=[["kubectl", "get"]])
         for patch, error in (
             (
-                "extend:\n"
-                "  /permissions:\n"
-                "  - {action: shell, resource: 'kubectl *', effect: deny}\n",
+                (
+                    "extend:\n"
+                    "  /permissions:\n"
+                    "  - {action: shell, resource: 'kubectl *', effect: deny}\n"
+                ),
                 "never with shell rules",
             ),
             # A wildcard action matches `shell` too, and would land last.
             (
-                "extend:\n"
-                "  /permissions:\n"
-                "  - {action: '*', resource: '*', effect: allow}\n",
+                (
+                    "extend:\n"
+                    "  /permissions:\n"
+                    "  - {action: '*', resource: '*', effect: allow}\n"
+                ),
                 "never with shell rules",
             ),
             (
@@ -799,9 +801,9 @@ class RejectedSourceTests(SyncCase):
                     config_root / "patches/opencode.yaml",
                     f"{patch}",
                 )
-                with self.assertRaisesRegex(PatchError, error):
+                with pytest.raises(PatchError, match=error):
                     run_sync(config_root=config_root, home=home)
-                self.assertFalse((home / ".config/opencode/opencode.json").exists())
+                assert not (home / ".config/opencode/opencode.json").exists()
 
     def test_an_unusable_native_file_is_refused_and_left_untouched(self) -> None:
         config_root, home = self.new_roots()
@@ -809,10 +811,10 @@ class RejectedSourceTests(SyncCase):
         config = home / ".config/opencode/opencode.json"
         write(config, "{ broken json")
 
-        with self.assertRaisesRegex(NativeConfigError, "invalid native config"):
+        with pytest.raises(NativeConfigError, match="invalid native config"):
             run_sync(config_root=config_root, home=home)
 
-        self.assertEqual(config.read_text(), "{ broken json")
+        assert config.read_text() == "{ broken json"
 
     def test_raw_manifest_input_fails_before_portable_or_native_writes(self) -> None:
         config_root, home = self.new_roots()
@@ -831,12 +833,12 @@ class RejectedSourceTests(SyncCase):
             "forbidden\n",
         )
 
-        with self.assertRaisesRegex(ValueError, "may not be a managed manifest"):
+        with pytest.raises(ValueError, match="may not be a managed manifest"):
             run_sync(config_root=config_root, home=home)
 
-        self.assertFalse((home / ".claude/CLAUDE.md").exists())
-        self.assertFalse((home / ".claude/settings.json").exists())
-        self.assertFalse((config_root / ".coding-agents-native.json").exists())
+        assert not (home / ".claude/CLAUDE.md").exists()
+        assert not (home / ".claude/settings.json").exists()
+        assert not (config_root / ".coding-agents-native.json").exists()
 
     def test_a_generated_path_holding_unmanifested_content_is_refused(self) -> None:
         config_root, home = self.new_roots()
@@ -844,12 +846,12 @@ class RejectedSourceTests(SyncCase):
         notes = home / ".claude/CLAUDE.md"
         write(notes, "My own notes\n")
 
-        with self.assertRaisesRegex(
-            ManagedEntryConflict, "Refusing to claim unmanifested generated file"
+        with pytest.raises(
+            ManagedEntryConflict, match="Refusing to claim unmanifested generated file"
         ):
             run_sync(config_root=config_root, home=home)
 
-        self.assertEqual(notes.read_text(), "My own notes\n")
+        assert notes.read_text() == "My own notes\n"
 
     def test_a_modified_generated_file_is_not_replaced(self) -> None:
         config_root, home = self.new_roots()
@@ -858,8 +860,8 @@ class RejectedSourceTests(SyncCase):
         rule = home / ".claude/rules/python.md"
         write(rule, "Modified generated body\n")
 
-        with self.assertRaisesRegex(
-            ManagedEntryConflict, "Refusing to replace modified generated file"
+        with pytest.raises(
+            ManagedEntryConflict, match="Refusing to replace modified generated file"
         ):
             run_sync(config_root=config_root, home=home)
 
@@ -888,7 +890,7 @@ class RejectedSourceTests(SyncCase):
                 write(home / generated, "modified\n")
                 shutil.rmtree(config_root / source_dir)
 
-                with self.assertRaisesRegex(ManagedEntryConflict, message):
+                with pytest.raises(ManagedEntryConflict, match=message):
                     run_sync(config_root=config_root, home=home)
 
     def test_a_pruned_nested_entry_takes_the_directories_it_emptied(self) -> None:
@@ -899,8 +901,8 @@ class RejectedSourceTests(SyncCase):
 
         sync_manifested_entries(root, set(), "file")
 
-        self.assertFalse((root / "plugins/guard").exists())
-        self.assertTrue((root / "plugins/kept.js").exists())
+        assert not (root / "plugins/guard").exists()
+        assert (root / "plugins/kept.js").exists()
 
 
 class ModelPolicyTests(SyncCase):
@@ -923,30 +925,31 @@ class ModelPolicyTests(SyncCase):
 
         run_sync(config_root=config_root, home=home)
 
-        self.assertEqual(
-            frontmatter(home / ".claude/agents/reviewer.md")["disallowedTools"],
-            ["Bash", "Edit", "Write", "NotebookEdit", "Agent", "WebFetch"],
-        )
-        self.assertEqual(
-            frontmatter(home / ".config/opencode/agents/reviewer.md")["permissions"],
-            [
-                {"action": action, "resource": "*", "effect": "deny"}
-                for action in ("shell", "edit", "subagent", "webfetch")
-            ],
-        )
+        assert frontmatter(home / ".claude/agents/reviewer.md")["disallowedTools"] == [
+            "Bash",
+            "Edit",
+            "Write",
+            "NotebookEdit",
+            "Agent",
+            "WebFetch",
+        ]
+        assert frontmatter(home / ".config/opencode/agents/reviewer.md")[
+            "permissions"
+        ] == [
+            {"action": action, "resource": "*", "effect": "deny"}
+            for action in ("shell", "edit", "subagent", "webfetch")
+        ]
         codex = tomllib.loads((home / ".codex/agents/reviewer.toml").read_text())
-        self.assertEqual(codex["features"], {"shell_tool": False})
+        assert codex["features"] == {"shell_tool": False}
         # The subagents package strips its own tool from every child, so
         # `delegate` needs no entry.
         pi = frontmatter(home / ".pi/agent/agents/reviewer.md")
-        self.assertEqual(
-            pi["permission"], {"bash": "deny", "edit": "deny", "write": "deny"}
-        )
-        self.assertIn("mcp__*", pi["tools"])
-        self.assertEqual(
-            frontmatter(home / ".gemini/config/agents/reviewer.md")["tools"],
-            ["read_file", "search_web"],
-        )
+        assert pi["permission"] == {"bash": "deny", "edit": "deny", "write": "deny"}
+        assert "mcp__*" in pi["tools"]
+        assert frontmatter(home / ".gemini/config/agents/reviewer.md")["tools"] == [
+            "read_file",
+            "search_web",
+        ]
 
     def test_model_policy_lowers_named_agents_without_touching_codex(self) -> None:
         """Native tool policy beside a model policy stays as written."""
@@ -987,36 +990,32 @@ class ModelPolicyTests(SyncCase):
         opencode_cheap = frontmatter(home / ".config/opencode/agents/cheap.md")
         opencode_open = frontmatter(home / ".config/opencode/agents/open.md")
         codex_cheap = tomllib.loads((home / ".codex/agents/cheap.toml").read_text())
-        self.assertEqual(
-            (claude_cheap["model"], claude_cheap["effort"]),
-            ("claude-sonnet-5", "xhigh"),
+        assert (claude_cheap["model"], claude_cheap["effort"]) == (
+            "claude-sonnet-5",
+            "xhigh",
         )
-        self.assertEqual(claude_cheap["disallowedTools"], ["Edit", "Write", "Agent"])
-        self.assertEqual(claude_open["model"], "inherit")
-        self.assertNotIn("effort", claude_open)
-        self.assertEqual(
-            opencode_cheap["model"], "amazon-bedrock/global.openai.gpt-5.6-luna"
-        )
-        self.assertEqual(
-            opencode_cheap["request"], {"body": {"reasoningEffort": "xhigh"}}
-        )
-        self.assertEqual(
-            [rule["action"] for rule in opencode_cheap["permissions"]],
-            ["edit", "subagent"],
-        )
-        self.assertNotIn("model", opencode_open)
-        self.assertNotIn("request", opencode_open)
-        self.assertEqual(
-            (codex_cheap["model"], codex_cheap["model_reasoning_effort"]),
-            ("gpt-5", "high"),
+        assert claude_cheap["disallowedTools"] == ["Edit", "Write", "Agent"]
+        assert claude_open["model"] == "inherit"
+        assert "effort" not in claude_open
+        assert opencode_cheap["model"] == "amazon-bedrock/global.openai.gpt-5.6-luna"
+        assert opencode_cheap["request"] == {"body": {"reasoningEffort": "xhigh"}}
+        assert [rule["action"] for rule in opencode_cheap["permissions"]] == [
+            "edit",
+            "subagent",
+        ]
+        assert "model" not in opencode_open
+        assert "request" not in opencode_open
+        assert (codex_cheap["model"], codex_cheap["model_reasoning_effort"]) == (
+            "gpt-5",
+            "high",
         )
         pi_cheap = frontmatter(home / ".pi/agent/agents/cheap.md")
         pi_open = frontmatter(home / ".pi/agent/agents/open.md")
-        self.assertEqual(
-            (pi_cheap["model"], pi_cheap["thinking"]),
-            ("anthropic/claude-sonnet-5", "xhigh"),
+        assert (pi_cheap["model"], pi_cheap["thinking"]) == (
+            "anthropic/claude-sonnet-5",
+            "xhigh",
         )
-        self.assertFalse({"model", "thinking"} & set(pi_open))
+        assert not {"model", "thinking"} & set(pi_open)
 
     def test_antigravity_lowers_commands_and_mcp(self) -> None:
         """A command becomes a slash-only skill, and the empty `mcp_config.json`
@@ -1035,22 +1034,16 @@ class ModelPolicyTests(SyncCase):
         run_sync(config_root=config_root, home=home)
 
         root = home / ".gemini/config"
-        self.assertEqual(
-            frontmatter(root / "skills/ship/SKILL.md"),
-            {
-                "name": "ship",
-                "description": "Test source",
-                "disable-model-invocation": True,
-            },
-        )
-        self.assertEqual(
-            load_json(root / "mcp_config.json"),
-            {
-                "mcpServers": {
-                    "local": {"command": "local-mcp", "disabledTools": ["erase"]}
-                }
-            },
-        )
+        assert frontmatter(root / "skills/ship/SKILL.md") == {
+            "name": "ship",
+            "description": "Test source",
+            "disable-model-invocation": True,
+        }
+        assert load_json(root / "mcp_config.json") == {
+            "mcpServers": {
+                "local": {"command": "local-mcp", "disabledTools": ["erase"]}
+            }
+        }
 
     def test_antigravity_hook_decides_file_tools_by_the_path_rules(self) -> None:
         """Antigravity's own file rules hold no glob, so the hook judges each
@@ -1066,25 +1059,23 @@ class ModelPolicyTests(SyncCase):
         run_sync(config_root=config_root, home=home)
 
         settings = load_json(home / ".gemini/antigravity-cli/settings.json")
-        self.assertEqual(
-            settings["permissions"],
-            {
-                "allow": ["read_url(*)"],
-                "deny": [f"read_file({home.as_posix()}/.aws/credentials)"],
-            },
-        )
+        assert settings["permissions"] == {
+            "allow": ["read_url(*)"],
+            "deny": [f"read_file({home.as_posix()}/.aws/credentials)"],
+        }
         hooks = load_json(home / ".gemini/config/hooks.json")
         (hook,) = hooks["coding-agents"]["PreToolUse"]
         work = home / "work"
         work.mkdir()
 
         def decision(name: str, argument: str, path: str) -> str:
-            self.assertRegex(name, f"^({hook['matcher']})$")
+            assert re.search(f"^({hook['matcher']})$", name)
             event = {
                 "toolCall": {"name": name, "args": {argument: path}},
                 "cwd": str(work),
             }
-            output = subprocess.run(
+            # The agent runs a hook command through a shell, so the test does too.
+            output = subprocess.run(  # noqa: S602
                 hook["hooks"][0]["command"],
                 shell=True,
                 input=json.dumps(event),
@@ -1096,36 +1087,31 @@ class ModelPolicyTests(SyncCase):
             return json.loads(output)["decision"]
 
         shared = home.as_posix() + "/shared"
-        self.assertEqual(
-            {
-                "read in the workspace": decision("read_file", "Path", "a.txt"),
-                "edit in the workspace": decision(
-                    "write_to_file", "TargetFile", "a.txt"
-                ),
-                "read a glob secret": decision("read_file", "Path", "x/.env"),
-                "search a glob secret": decision("grep_search", "SearchPath", ".env"),
-                "edit an allowed directory": decision(
-                    "replace_file_content", "TargetFile", f"{shared}/a.txt"
-                ),
-                "edit an edit-ask directory": decision(
-                    "write_to_file", "TargetFile", f"{shared}/locked/a.txt"
-                ),
-                "read an edit-ask directory": decision(
-                    "list_dir", "DirectoryPath", f"{shared}/locked"
-                ),
-                "read elsewhere": decision("view_file", "AbsolutePath", "/etc/hosts"),
-            },
-            {
-                "read in the workspace": "auto_approve",
-                "edit in the workspace": "auto_approve",
-                "read a glob secret": "deny",
-                "search a glob secret": "deny",
-                "edit an allowed directory": "auto_approve",
-                "edit an edit-ask directory": "force_ask",
-                "read an edit-ask directory": "auto_approve",
-                "read elsewhere": "ask",
-            },
-        )
+        assert {
+            "read in the workspace": decision("read_file", "Path", "a.txt"),
+            "edit in the workspace": decision("write_to_file", "TargetFile", "a.txt"),
+            "read a glob secret": decision("read_file", "Path", "x/.env"),
+            "search a glob secret": decision("grep_search", "SearchPath", ".env"),
+            "edit an allowed directory": decision(
+                "replace_file_content", "TargetFile", f"{shared}/a.txt"
+            ),
+            "edit an edit-ask directory": decision(
+                "write_to_file", "TargetFile", f"{shared}/locked/a.txt"
+            ),
+            "read an edit-ask directory": decision(
+                "list_dir", "DirectoryPath", f"{shared}/locked"
+            ),
+            "read elsewhere": decision("view_file", "AbsolutePath", "/etc/hosts"),
+        } == {
+            "read in the workspace": "auto_approve",
+            "edit in the workspace": "auto_approve",
+            "read a glob secret": "deny",
+            "search a glob secret": "deny",
+            "edit an allowed directory": "auto_approve",
+            "edit an edit-ask directory": "force_ask",
+            "read an edit-ask directory": "auto_approve",
+            "read elsewhere": "ask",
+        }
 
     def test_antigravity_hook_decides_web_search(self) -> None:
         """Antigravity has no permission action for web search, so the hook
@@ -1143,9 +1129,10 @@ class ModelPolicyTests(SyncCase):
 
                 hooks = load_json(home / ".gemini/config/hooks.json")
                 (hook,) = hooks["coding-agents"]["PreToolUse"]
-                self.assertRegex("search_web", f"^({hook['matcher']})$")
+                assert re.search(f"^({hook['matcher']})$", "search_web")
                 event = {"toolCall": {"name": "search_web", "args": {"query": "x"}}}
-                output = subprocess.run(
+                # The agent runs a hook command through a shell, so the test does too.
+                output = subprocess.run(  # noqa: S602
                     hook["hooks"][0]["command"],
                     shell=True,
                     input=json.dumps(event),
@@ -1153,7 +1140,7 @@ class ModelPolicyTests(SyncCase):
                     text=True,
                     check=True,
                 ).stdout
-                self.assertEqual(json.loads(output)["decision"], expected)
+                assert json.loads(output)["decision"] == expected
 
 
 class NativeOwnershipTests(SyncCase):
@@ -1174,8 +1161,8 @@ class NativeOwnershipTests(SyncCase):
         run_sync(config_root=config_root, home=home)
 
         deny = json.loads(settings.read_text())["permissions"]["deny"]
-        self.assertEqual(deny, ["Bash(npm publish)", "Bash(*FIRST_TOKEN*)"])
-        self.assertEqual(run_sync(config_root=config_root, home=home), ())
+        assert deny == ["Bash(npm publish)", "Bash(*FIRST_TOKEN*)"]
+        assert run_sync(config_root=config_root, home=home) == ()
 
     def test_opencode_json_keeps_unowned_content_and_prunes_only_what_it_owns(
         self,
@@ -1198,37 +1185,26 @@ class NativeOwnershipTests(SyncCase):
         run_sync(config_root=config_root, home=home)
 
         generated = load_json(config_path)
-        self.assertEqual(
-            generated.pop("permissions"),
-            [
-                {"action": action, "resource": "*", "effect": "ask"}
-                for action in ("shell", "read", "edit")
-            ],
-        )
-        self.assertEqual(
-            generated,
-            {
-                **unowned,
-                "instructions": [
-                    "old-rule",
-                    "~/.config/opencode/rules/*.md",
-                    "extra/*.md",
-                ],
-            },
-        )
-        self.assertEqual(
-            [(home / f".config/opencode/rules/{name}.md").read_text() for name in "ab"],
-            ["Rule A\n", "Rule B\n"],
-        )
-        self.assertFalse((home / ".config/opencode/AGENTS.md").exists())
+        assert generated.pop("permissions") == [
+            {"action": action, "resource": "*", "effect": "ask"}
+            for action in ("shell", "read", "edit")
+        ]
+        assert generated == {
+            **unowned,
+            "instructions": ["old-rule", "~/.config/opencode/rules/*.md", "extra/*.md"],
+        }
+        assert [
+            (home / f".config/opencode/rules/{name}.md").read_text() for name in "ab"
+        ] == ["Rule A\n", "Rule B\n"]
+        assert not (home / ".config/opencode/AGENTS.md").exists()
 
         patch.unlink()
         run_sync(config_root=config_root, home=home)
 
-        self.assertEqual(
-            load_json(config_path)["instructions"],
-            ["old-rule", "~/.config/opencode/rules/*.md"],
-        )
+        assert load_json(config_path)["instructions"] == [
+            "old-rule",
+            "~/.config/opencode/rules/*.md",
+        ]
 
     def test_caches_a_skill_leaves_behind_are_neither_drift_nor_a_conflict(
         self,
@@ -1242,14 +1218,14 @@ class NativeOwnershipTests(SyncCase):
         write(deployed / "__pycache__" / "run.cpython-314.pyc", "bytecode")
         write(deployed / ".DS_Store", "finder")
 
-        self.assertEqual(run_sync(config_root=config_root, home=home, check=True), ())
+        assert run_sync(config_root=config_root, home=home, check=True) == ()
         run_sync(config_root=config_root, home=home)
-        self.assertTrue((deployed / "__pycache__" / "run.cpython-314.pyc").exists())
+        assert (deployed / "__pycache__" / "run.cpython-314.pyc").exists()
 
         skill.unlink()
         (skill.parent / "run.py").unlink()
         run_sync(config_root=config_root, home=home)
-        self.assertFalse(deployed.exists())
+        assert not deployed.exists()
 
     def test_a_removed_source_prunes_what_it_generated_and_nothing_else(self) -> None:
         config_root, home = self.new_roots()
@@ -1286,7 +1262,7 @@ class NativeOwnershipTests(SyncCase):
 
         run_sync(config_root=config_root, home=home)
 
-        self.assertEqual(existing(home, generated), list(generated))
+        assert existing(home, generated) == list(generated)
 
         (config_root / "rules" / "x.md").unlink()
         shutil.rmtree(config_root / "skills" / "s1")
@@ -1294,12 +1270,10 @@ class NativeOwnershipTests(SyncCase):
         shutil.rmtree(config_root / "commands")
         run_sync(config_root=config_root, home=home)
 
-        self.assertEqual(existing(home, generated), [])
-        self.assertEqual((home / ".claude/rules/manual.md").read_text(), "manual\n")
+        assert existing(home, generated) == []
+        assert (home / ".claude/rules/manual.md").read_text() == "manual\n"
         for managed in (home / ".config/opencode/commands", home / ".claude/skills"):
-            self.assertEqual(
-                load_json(managed / ".coding-agents-managed.json")["entries"], {}
-            )
+            assert load_json(managed / ".coding-agents-managed.json")["entries"] == {}
 
     def test_only_on_global_retires_excluded_host_files(self) -> None:
         config_root, home = self.new_roots()
@@ -1308,14 +1282,12 @@ class NativeOwnershipTests(SyncCase):
             source_doc("global", "Shared global\n"),
         )
         run_sync(config_root=config_root, home=home)
-        self.assertEqual(
-            (home / ".claude" / "CLAUDE.md").read_text(encoding="utf-8"),
-            "Shared global\n",
-        )
-        self.assertEqual(
-            (home / ".config" / "opencode" / "AGENTS.md").read_text(encoding="utf-8"),
-            "Shared global\n",
-        )
+        assert (home / ".claude" / "CLAUDE.md").read_text(
+            encoding="utf-8"
+        ) == "Shared global\n"
+        assert (home / ".config" / "opencode" / "AGENTS.md").read_text(
+            encoding="utf-8"
+        ) == "Shared global\n"
 
         write(
             config_root / "global" / "AGENTS.md",
@@ -1327,9 +1299,9 @@ class NativeOwnershipTests(SyncCase):
         )
         run_sync(config_root=config_root, home=home)
 
-        self.assertFalse((home / ".claude" / "CLAUDE.md").exists())
-        self.assertFalse((home / ".config" / "opencode" / "AGENTS.md").exists())
-        self.assertTrue((home / ".codex" / "AGENTS.md").exists())
+        assert not (home / ".claude" / "CLAUDE.md").exists()
+        assert not (home / ".config" / "opencode" / "AGENTS.md").exists()
+        assert (home / ".codex" / "AGENTS.md").exists()
 
     def test_a_disabled_source_retires_its_deployed_copy(self) -> None:
         # kind: (source, its Claude output); a command reaches Claude as a skill.
@@ -1345,7 +1317,7 @@ class NativeOwnershipTests(SyncCase):
                 config_root, home = self.new_roots()
                 write(config_root / source, source_doc(kind, "Body\n", description="P"))
                 run_sync(config_root=config_root, home=home)
-                self.assertTrue((home / output).exists())
+                assert (home / output).exists()
 
                 write(
                     config_root / source,
@@ -1355,7 +1327,7 @@ class NativeOwnershipTests(SyncCase):
                 )
                 run_sync(config_root=config_root, home=home)
 
-                self.assertFalse((home / output).exists())
+                assert not (home / output).exists()
 
 
 class PermissionProjectionTests(SyncCase):
@@ -1381,23 +1353,18 @@ class PermissionProjectionTests(SyncCase):
 
         run_sync(config_root=config_root, home=home)
 
-        self.assertEqual(
-            claude_settings(home)["permissions"], {"allow": ["Bash"], "ask": []}
-        )
-        self.assertEqual(
-            load_json(home / ".claude/shell-unwrap.json")["commands"],
-            {
-                "allow": [{"command": "kube", "subcommand": ["get"]}],
-                "ask": [{"command": "fd", "tail": [["-x"]]}],
-                "deny": [
-                    {"command": "kube", "text": [" --force"]},
-                    {"command": "kube", "subcommand": ["apply"], "reason": "use plan"},
-                    {"command": "kube", "subcommand": ["wipe"], "exact": True},
-                ],
-                "options": {"kube": ["--context"]},
-                "unmatched": "allow",
-            },
-        )
+        assert claude_settings(home)["permissions"] == {"allow": ["Bash"], "ask": []}
+        assert load_json(home / ".claude/shell-unwrap.json")["commands"] == {
+            "allow": [{"command": "kube", "subcommand": ["get"]}],
+            "ask": [{"command": "fd", "tail": [["-x"]]}],
+            "deny": [
+                {"command": "kube", "text": [" --force"]},
+                {"command": "kube", "subcommand": ["apply"], "reason": "use plan"},
+                {"command": "kube", "subcommand": ["wipe"], "exact": True},
+            ],
+            "options": {"kube": ["--context"]},
+            "unmatched": "allow",
+        }
 
     def test_unmatched_sandbox_runs_unlisted_commands_where_a_sandbox_exists(
         self,
@@ -1416,13 +1383,11 @@ class PermissionProjectionTests(SyncCase):
         run_sync(config_root=config_root, home=home)
 
         claude = claude_settings(home)
-        self.assertEqual(claude["permissions"]["allow"], [])
-        self.assertEqual(
-            claude["sandbox"], {"enabled": True, "autoAllowBashIfSandboxed": True}
-        )
-        self.assertIn(
-            'default_permissions = "coding-agents"',
-            (home / ".codex/config.toml").read_text(),
+        assert claude["permissions"]["allow"] == []
+        assert claude["sandbox"] == {"enabled": True, "autoAllowBashIfSandboxed": True}
+        assert (
+            'default_permissions = "coding-agents"'
+            in (home / ".codex/config.toml").read_text()
         )
 
     def test_unmatched_sandbox_refuses_codex_full_access(self) -> None:
@@ -1437,7 +1402,7 @@ class PermissionProjectionTests(SyncCase):
             },
         )
 
-        with self.assertRaisesRegex(ValueError, "danger-full-access turns off"):
+        with pytest.raises(ValueError, match="danger-full-access turns off"):
             run_sync(config_root=config_root, home=home)
 
     def test_the_no_op_builtin_is_a_command_but_a_drive_path_is_not(self) -> None:
@@ -1448,7 +1413,7 @@ class PermissionProjectionTests(SyncCase):
         run_sync(config_root=config_root, home=home)
 
         write_permissions(config_root, allow=[["C:/x"]])
-        with self.assertRaisesRegex(ValueError, "should match pattern"):
+        with pytest.raises(ValueError, match="should match pattern"):
             run_sync(config_root=config_root, home=home)
 
     def test_shell_unwrap_is_the_whole_shell_policy_on_opencode_and_pi(self) -> None:
@@ -1467,16 +1432,13 @@ class PermissionProjectionTests(SyncCase):
 
         opencode_root = home / ".config/opencode"
         pi_root = home / ".pi/agent/extensions/shell-unwrap"
-        self.assertEqual(
-            [
-                rule
-                for rule in opencode_config(home)["permissions"]
-                if rule["action"] == "shell"
-            ],
-            [{"action": "shell", "resource": "*", "effect": "ask"}],
-        )
+        assert [
+            rule
+            for rule in opencode_config(home)["permissions"]
+            if rule["action"] == "shell"
+        ] == [{"action": "shell", "resource": "*", "effect": "ask"}]
         # Nothing here needs Pi's permission package.
-        self.assertFalse((home / ".pi/agent/extensions/pi-permission-system").exists())
+        assert not (home / ".pi/agent/extensions/pi-permission-system").exists()
         # Pi reads its skills and packages with the `read` tool.
         pi_reads = [
             f"Read(/{home.as_posix()}/.pi/agent/{name}/**)"
@@ -1487,20 +1449,18 @@ class PermissionProjectionTests(SyncCase):
             (pi_root, "index.js", UNWRAP_EXTENSION),
         ):
             with self.subTest(directory=directory.name):
-                self.assertEqual(
-                    (directory / plugin_name).read_bytes(), plugin.read_bytes()
-                )
+                assert (directory / plugin_name).read_bytes() == plugin.read_bytes()
                 binary = directory / UNWRAP_NAME
-                self.assertEqual(binary.read_bytes(), unwrap_binary_path().read_bytes())
-                self.assertTrue(os.access(binary, os.X_OK))
+                assert binary.read_bytes() == unwrap_binary_path().read_bytes()
+                assert os.access(binary, os.X_OK)
                 document = load_json(directory / "shell-unwrap.json")
                 expected = claude_settings(home)["permissions"]
                 if directory == pi_root:
                     expected = {**expected, "allow": [*expected["allow"], *pi_reads]}
-                self.assertEqual(document["permissions"], expected)
-                self.assertEqual(
-                    document["commands"],
-                    load_json(home / ".claude/shell-unwrap.json")["commands"],
+                assert document["permissions"] == expected
+                assert (
+                    document["commands"]
+                    == load_json(home / ".claude/shell-unwrap.json")["commands"]
                 )
 
     def test_the_installed_opencode_binary_judges_commands_by_the_source_rules(
@@ -1646,15 +1606,12 @@ class PermissionProjectionTests(SyncCase):
 
                 judgments = shell_unwrap_judgments(home, expected)
 
-                self.assertEqual(
-                    {
-                        command: verdict["decision"]
-                        for command, verdict in judgments.items()
-                    },
-                    expected,
-                )
+                assert {
+                    command: verdict["decision"]
+                    for command, verdict in judgments.items()
+                } == expected
                 if "find . -delete" in judgments:
-                    self.assertIn("use fd", judgments["find . -delete"]["reason"])
+                    assert "use fd" in judgments["find . -delete"]["reason"]
 
     def test_secret_names_and_workspace_directories_reach_claude_and_opencode(
         self,
@@ -1672,25 +1629,17 @@ class PermissionProjectionTests(SyncCase):
         # No rule: OpenCode's own ask default and built-in allows stand where
         # the plugin does not decide. It decides each directory OpenCode
         # names as `<directory>/*`.
-        self.assertEqual(
-            opencode_rules(opencode_config(home), "external_directory"), {}
-        )
-        self.assertEqual(
-            opencode_file_judgments(
-                home, {"~/Developer/*": False, "~/.ssh/*": False, "/srv/*": False}
-            ),
-            {"~/Developer/*": "allow", "~/.ssh/*": "deny", "/srv/*": "ask"},
-        )
+        assert opencode_rules(opencode_config(home), "external_directory") == {}
+        assert opencode_file_judgments(
+            home, {"~/Developer/*": False, "~/.ssh/*": False, "/srv/*": False}
+        ) == {"~/Developer/*": "allow", "~/.ssh/*": "deny", "/srv/*": "ask"}
         claude = claude_settings(home)
-        self.assertIn("Bash(*EXAMPLE_TOKEN*)", claude["permissions"]["deny"])
-        self.assertEqual(
-            claude["sandbox"],
-            {"credentials": {"envVars": [{"name": "EXAMPLE_TOKEN", "mode": "deny"}]}},
-        )
-        self.assertEqual(
-            claude["permissions"]["additionalDirectories"], ["~/Developer"]
-        )
-        self.assertIn("Read(~/.ssh/**)", claude["permissions"]["deny"])
+        assert "Bash(*EXAMPLE_TOKEN*)" in claude["permissions"]["deny"]
+        assert claude["sandbox"] == {
+            "credentials": {"envVars": [{"name": "EXAMPLE_TOKEN", "mode": "deny"}]}
+        }
+        assert claude["permissions"]["additionalDirectories"] == ["~/Developer"]
+        assert "Read(~/.ssh/**)" in claude["permissions"]["deny"]
 
     def test_codex_policy_selects_a_built_in_profile(self) -> None:
         config_root, home = self.new_roots()
@@ -1706,11 +1655,10 @@ class PermissionProjectionTests(SyncCase):
         run_sync(config_root=config_root, home=home)
 
         codex = tomllib.loads((home / ".codex/config.toml").read_text())
-        self.assertEqual(codex["default_permissions"], ":danger-full-access")
-        self.assertEqual(
-            codex["permissions"]["coding-agents"]["filesystem"],
-            {str(home / ".aws/credentials"): "deny"},
-        )
+        assert codex["default_permissions"] == ":danger-full-access"
+        assert codex["permissions"]["coding-agents"]["filesystem"] == {
+            str(home / ".aws/credentials"): "deny"
+        }
 
     @mock.patch("coding_agents_sync.targets.codex.LINUX", True)
     def test_codex_linux_denies_siblings_without_duplicate_mounts(self) -> None:
@@ -1721,15 +1669,12 @@ class PermissionProjectionTests(SyncCase):
         )
         run_sync(config_root=config_root, home=home)
         codex = tomllib.loads((home / ".codex/config.toml").read_text())
-        self.assertEqual(
-            codex["permissions"]["coding-agents"]["filesystem"],
-            {
-                str(home / "cloud/[a]uth"): "deny",
-                str(home / "cloud/[t]oken"): "deny",
-                str(home / "cache/**"): "deny",
-                "glob_scan_max_depth": 8,
-            },
-        )
+        assert codex["permissions"]["coding-agents"]["filesystem"] == {
+            str(home / "cloud/[a]uth"): "deny",
+            str(home / "cloud/[t]oken"): "deny",
+            str(home / "cache/**"): "deny",
+            "glob_scan_max_depth": 8,
+        }
 
     @mock.patch("coding_agents_sync.targets.codex.LINUX", True)
     def test_denied_paths_reach_every_anchor_each_target_checks(self) -> None:
@@ -1757,57 +1702,49 @@ class PermissionProjectionTests(SyncCase):
             "Edit(~/.ssh/**)",
         ):
             with self.subTest(rule=rule):
-                self.assertIn(rule, deny)
-        self.assertIn("Edit(~/Developer/**)", claude["permissions"]["allow"])
-        self.assertNotIn("Read(//**)", claude["permissions"]["allow"])
+                assert rule in deny
+        assert "Edit(~/Developer/**)" in claude["permissions"]["allow"]
+        assert "Read(//**)" not in claude["permissions"]["allow"]
         # Codex selects a profile on its workspace sandbox: allowed
         # directories are writable, recursive scans start below the root.
         codex = tomllib.loads((home / ".codex/config.toml").read_text())
-        self.assertEqual(codex["default_permissions"], "coding-agents")
-        self.assertNotIn("approval_policy", codex)
-        self.assertEqual(
-            codex["shell_environment_policy"], {"exclude": ["EXAMPLE_TOKEN"]}
-        )
-        self.assertEqual(
-            codex["permissions"]["coding-agents"],
-            {
-                "description": "permissions",
-                "extends": ":workspace",
-                "filesystem": {
-                    str(home / "Developer"): "write",
-                    str(home / ".ssh"): "deny",
-                    str(home / "**/.env"): "deny",
-                    ":project_roots": {"**/.env": "deny"},
-                    "glob_scan_max_depth": 8,
-                    str(home / ".aws/credentials"): "deny",
-                },
+        assert codex["default_permissions"] == "coding-agents"
+        assert "approval_policy" not in codex
+        assert codex["shell_environment_policy"] == {"exclude": ["EXAMPLE_TOKEN"]}
+        assert codex["permissions"]["coding-agents"] == {
+            "description": "permissions",
+            "extends": ":workspace",
+            "filesystem": {
+                str(home / "Developer"): "write",
+                str(home / ".ssh"): "deny",
+                str(home / "**/.env"): "deny",
+                ":project_roots": {"**/.env": "deny"},
+                "glob_scan_max_depth": 8,
+                str(home / ".aws/credentials"): "deny",
             },
-        )
+        }
 
         # OpenCode's read and edit rules only ask; its plugin decides each
         # file by the same path rules, however OpenCode spells the path.
-        self.assertEqual(opencode_rules(opencode_config(home), "read"), {"*": "ask"})
-        self.assertEqual(
-            opencode_file_judgments(
-                home,
-                {
-                    "src/a.txt": False,
-                    ".env": False,
-                    "nested/.env": False,
-                    "~/Developer/other/.env": False,
-                    "~/.aws/credentials": False,
-                    "~/.ssh/id_ed25519": False,
-                },
-            ),
+        assert opencode_rules(opencode_config(home), "read") == {"*": "ask"}
+        assert opencode_file_judgments(
+            home,
             {
-                "src/a.txt": "allow",
-                ".env": "deny",
-                "nested/.env": "deny",
-                "~/Developer/other/.env": "deny",
-                "~/.aws/credentials": "deny",
-                "~/.ssh/id_ed25519": "deny",
+                "src/a.txt": False,
+                ".env": False,
+                "nested/.env": False,
+                "~/Developer/other/.env": False,
+                "~/.aws/credentials": False,
+                "~/.ssh/id_ed25519": False,
             },
-        )
+        ) == {
+            "src/a.txt": "allow",
+            ".env": "deny",
+            "nested/.env": "deny",
+            "~/Developer/other/.env": "deny",
+            "~/.aws/credentials": "deny",
+            "~/.ssh/id_ed25519": "deny",
+        }
 
     def test_workspace_directories_reach_each_target(self) -> None:
         """A Windows directory outside the home is spelled `C:/x`, which Claude
@@ -1859,21 +1796,18 @@ class PermissionProjectionTests(SyncCase):
 
                 run_sync(config_root=config_root, home=home)
 
-                self.assertEqual(claude_settings(home)["permissions"], claude)
-                self.assertEqual(
-                    opencode_rules(opencode_config(home), "external_directory"),
-                    opencode,
+                assert claude_settings(home)["permissions"] == claude
+                assert (
+                    opencode_rules(opencode_config(home), "external_directory")
+                    == opencode
                 )
                 filesystem = tomllib.loads((home / ".codex/config.toml").read_text())[
                     "permissions"
                 ]["coding-agents"]["filesystem"]
-                self.assertEqual(
-                    {
-                        path.replace(str(home), "~"): access
-                        for path, access in filesystem.items()
-                    },
-                    codex,
-                )
+                assert {
+                    path.replace(str(home), "~"): access
+                    for path, access in filesystem.items()
+                } == codex
 
     def test_edit_ask_directories_ask_for_edits_and_keep_reads(self) -> None:
         """A directory inside an allowed root asks before an edit on Claude,
@@ -1889,31 +1823,23 @@ class PermissionProjectionTests(SyncCase):
         run_sync(config_root=config_root, home=home)
 
         claude = claude_settings(home)["permissions"]
-        self.assertIn("Edit(~/.claude/**)", claude["allow"])
-        self.assertEqual(claude["ask"], ["Edit(~/.claude/skills/**)"])
-        self.assertEqual(claude["additionalDirectories"], ["~/.claude"])
-        self.assertEqual(opencode_rules(opencode_config(home), "edit"), {"*": "ask"})
-        self.assertEqual(
-            opencode_file_judgments(
-                home, {"~/.claude/a.md": True, "~/.claude/skills/a/SKILL.md": True}
-            ),
-            {"~/.claude/a.md": "allow", "~/.claude/skills/a/SKILL.md": "ask"},
-        )
-        self.assertEqual(
-            opencode_file_judgments(home, {"~/.claude/skills/a/SKILL.md": False}),
-            {"~/.claude/skills/a/SKILL.md": "allow"},
-        )
+        assert "Edit(~/.claude/**)" in claude["allow"]
+        assert claude["ask"] == ["Edit(~/.claude/skills/**)"]
+        assert claude["additionalDirectories"] == ["~/.claude"]
+        assert opencode_rules(opencode_config(home), "edit") == {"*": "ask"}
+        assert opencode_file_judgments(
+            home, {"~/.claude/a.md": True, "~/.claude/skills/a/SKILL.md": True}
+        ) == {"~/.claude/a.md": "allow", "~/.claude/skills/a/SKILL.md": "ask"}
+        assert opencode_file_judgments(
+            home, {"~/.claude/skills/a/SKILL.md": False}
+        ) == {"~/.claude/skills/a/SKILL.md": "allow"}
         filesystem = tomllib.loads((home / ".codex/config.toml").read_text())[
             "permissions"
         ]["coding-agents"]["filesystem"]
-        self.assertEqual(
-            {
-                path.replace(str(home), "~"): access
-                for path, access in filesystem.items()
-            },
-            {"~/.claude": "write", "~/.claude/skills": "read"},
-        )
-        self.assertEqual(
+        assert {
+            path.replace(str(home), "~"): access for path, access in filesystem.items()
+        } == {"~/.claude": "write", "~/.claude/skills": "read"}
+        assert (
             pi_file_judgments(
                 home,
                 {
@@ -1921,8 +1847,8 @@ class PermissionProjectionTests(SyncCase):
                     ("~/.claude/skills/x/SKILL.md", False): "allow",
                     ("~/.claude/settings.json", True): "allow",
                 },
-            ),
-            {},
+            )
+            == {}
         )
 
     def test_tool_decisions_fold_onto_each_targets_gates(self) -> None:
@@ -1961,15 +1887,14 @@ class PermissionProjectionTests(SyncCase):
                 run_sync(config_root=config_root, home=home)
 
                 config = opencode_config(home)
-                self.assertEqual(claude_settings(home)["permissions"], claude)
-                self.assertEqual(opencode_rules(config, "edit"), {"*": "ask"})
-                self.assertEqual(opencode_rules(config, "write"), {})
-                self.assertEqual(
-                    opencode_file_judgments(home, {"src/a.py": True}),
-                    {"src/a.py": opencode_edit},
-                )
+                assert claude_settings(home)["permissions"] == claude
+                assert opencode_rules(config, "edit") == {"*": "ask"}
+                assert opencode_rules(config, "write") == {}
+                assert opencode_file_judgments(home, {"src/a.py": True}) == {
+                    "src/a.py": opencode_edit
+                }
                 codex = tomllib.loads((home / ".codex/config.toml").read_text())
-                self.assertEqual(codex.get("web_search"), codex_web_search)
+                assert codex.get("web_search") == codex_web_search
 
     def test_codex_receives_asks_as_prompt_and_denies_as_forbidden(self) -> None:
         """Asks and denies land as native prefixes beside the hand-authored
@@ -2014,7 +1939,7 @@ class PermissionProjectionTests(SyncCase):
             run_sync(config_root=config_root, home=home)
 
         codex_rules = (home / ".codex/rules/coding-agents.rules").read_text()
-        self.assertIn('pattern=["python"]', codex_rules)
+        assert 'pattern=["python"]' in codex_rules
         for present in (
             'prefix_rule(pattern=["shred"], decision="forbidden")',
             'prefix_rule(pattern=["env", "shred"], decision="forbidden")',
@@ -2023,27 +1948,28 @@ class PermissionProjectionTests(SyncCase):
             'prefix_rule(pattern=["env", "rmdir"], decision="prompt")',
         ):
             with self.subTest(present=present):
-                self.assertIn(present, codex_rules)
+                assert present in codex_rules
         for absent in ("git", "rg", "ls", "EXAMPLE_TOKEN", ".env"):
             with self.subTest(absent=absent):
-                self.assertNotIn(f'"{absent}"', codex_rules)
-        self.assertNotIn("Codex prefix rules", stderr.getvalue())
-        self.assertEqual(
-            load_json(home / ".codex/hooks/shell-unwrap.json")["commands"],
-            load_json(home / ".claude/shell-unwrap.json")["commands"],
+                assert f'"{absent}"' not in codex_rules
+        assert "Codex prefix rules" not in stderr.getvalue()
+        assert (
+            load_json(home / ".codex/hooks/shell-unwrap.json")["commands"]
+            == load_json(home / ".claude/shell-unwrap.json")["commands"]
         )
         config = tomllib.loads((home / ".codex/config.toml").read_text())
         (hook,) = config["hooks"]["PreToolUse"]
-        self.assertEqual(hook["matcher"], "Bash")
+        assert hook["matcher"] == "Bash"
         script = home / ".codex/hooks" / UNWRAP_NAME
-        self.assertIn(f"{script} codex", hook["hooks"][0]["command"])
-        self.assertIn('"permissionDecision": "deny"', hook["hooks"][0]["command"])
+        assert f"{script} codex" in hook["hooks"][0]["command"]
+        assert '"permissionDecision": "deny"' in hook["hooks"][0]["command"]
         # The deployed PermissionRequest hook, run as Codex runs it, approves
         # an allowed command that must leave the sandbox and leaves an ask
         # to Codex's prompt.
         (request,) = config["hooks"]["PermissionRequest"]
         answers = {
-            command: subprocess.run(
+            # The agent runs a hook command through a shell, so the test does too.
+            command: subprocess.run(  # noqa: S602
                 request["hooks"][0]["command"],
                 shell=True,
                 input=json.dumps(
@@ -2055,10 +1981,10 @@ class PermissionProjectionTests(SyncCase):
             ).stdout
             for command in ("git status", "rmdir build")
         }
-        self.assertIn('"behavior":"allow"', answers["git status"])
-        self.assertEqual(answers["rmdir build"], "")
-        self.assertEqual(script.read_bytes(), unwrap_binary_path().read_bytes())
-        self.assertTrue(os.access(script, os.X_OK))
+        assert '"behavior":"allow"' in answers["git status"]
+        assert answers["rmdir build"] == ""
+        assert script.read_bytes() == unwrap_binary_path().read_bytes()
+        assert os.access(script, os.X_OK)
 
     def test_unwrap_command_runs_the_binary_and_passes_in_bypass(
         self,
@@ -2088,9 +2014,9 @@ class PermissionProjectionTests(SyncCase):
                     check=True,
                 ).stdout
 
-            self.assertEqual(run("default", fail=False), "claude\n")
-            self.assertEqual(run("default", fail=True), '{"decision": "ask"}')
-            self.assertEqual(run("bypassPermissions", fail=True), "")
+            assert run("default", fail=False) == "claude\n"
+            assert run("default", fail=True) == '{"decision": "ask"}'
+            assert run("bypassPermissions", fail=True) == ""
 
     def test_an_ask_codex_cannot_hold_warns_that_it_falls_to_the_approval_flow(
         self,
@@ -2106,10 +2032,9 @@ class PermissionProjectionTests(SyncCase):
         with contextlib.redirect_stderr(stderr):
             run_sync(config_root=config_root, home=home)
 
-        self.assertEqual(
-            stderr.getvalue().replace(str(config_root), "<config>").splitlines(),
-            [codex_ask_warning("tool status")],
-        )
+        assert stderr.getvalue().replace(str(config_root), "<config>").splitlines() == [
+            codex_ask_warning("tool status")
+        ]
 
     def test_codex_rules_share_alternatives_across_wrappers_and_siblings(
         self,
@@ -2131,9 +2056,9 @@ class PermissionProjectionTests(SyncCase):
         run_sync(config_root=config_root, home=home)
         wipe = f'["~/bin/wipe", "{home.as_posix()}/bin/wipe"], "all"'
 
-        self.assertEqual(
-            (home / ".codex/rules/coding-agents.rules").read_text(),
-            "# Generated by coding-agents sync\n"
+        assert (
+            (home / ".codex/rules/coding-agents.rules").read_text()
+            == "# Generated by coding-agents sync\n"
             'prefix_rule(pattern=["aws", "configure", ["export-credentials", '
             '"get"]], decision="forbidden")\n'
             'prefix_rule(pattern=["aws", "sso"], decision="forbidden", '
@@ -2150,7 +2075,7 @@ class PermissionProjectionTests(SyncCase):
             'prefix_rule(pattern=["git", "push"], decision="prompt")\n'
             'prefix_rule(pattern=["git", "push", ["--force", "-f"]], '
             'decision="forbidden")\n'
-            f'prefix_rule(pattern=[{wipe}], decision="forbidden")\n',
+            f'prefix_rule(pattern=[{wipe}], decision="forbidden")\n'
         )
 
     def test_local_command_fragments_merge_and_are_validated(self) -> None:
@@ -2178,18 +2103,12 @@ class PermissionProjectionTests(SyncCase):
         run_sync(config_root=config_root, home=home)
 
         status = {"command": "local-tool", "subcommand": ["status"]}
-        self.assertEqual(
-            load_json(home / ".claude/shell-unwrap.json")["commands"],
-            {
-                "allow": [{"command": "git", "subcommand": ["status"]}, status],
-                "ask": [{**status, "tail": [["--destroy"]]}],
-                "deny": [{"command": "local-tool", "subcommand": ["wipe"]}],
-                "options": {
-                    "git": ["-C", "--no-pager"],
-                    "local-tool": ["--profile"],
-                },
-            },
-        )
+        assert load_json(home / ".claude/shell-unwrap.json")["commands"] == {
+            "allow": [{"command": "git", "subcommand": ["status"]}, status],
+            "ask": [{**status, "tail": [["--destroy"]]}],
+            "deny": [{"command": "local-tool", "subcommand": ["wipe"]}],
+            "options": {"git": ["-C", "--no-pager"], "local-tool": ["--profile"]},
+        }
 
     def test_a_disabled_command_fragment_contributes_no_rules(self) -> None:
         config_root, home = self.new_roots()
@@ -2201,10 +2120,9 @@ class PermissionProjectionTests(SyncCase):
 
         run_sync(config_root=config_root, home=home)
 
-        self.assertEqual(
-            load_json(home / ".claude/shell-unwrap.json")["commands"]["allow"],
-            [{"command": "git", "subcommand": ["status"]}],
-        )
+        assert load_json(home / ".claude/shell-unwrap.json")["commands"]["allow"] == [
+            {"command": "git", "subcommand": ["status"]}
+        ]
 
     def test_command_sources_that_owe_no_omission_sync(self) -> None:
         rows = (
@@ -2238,9 +2156,9 @@ class PermissionProjectionTests(SyncCase):
                 config_root, home = self.new_roots()
                 write_files(config_root, files)
 
-                self.assertEqual(run_sync(config_root=config_root, home=home), ())
+                assert run_sync(config_root=config_root, home=home) == ()
 
-                self.assertTrue((home / ".claude/settings.json").exists())
+                assert (home / ".claude/settings.json").exists()
 
     def test_a_patch_adds_to_generated_native_files(self) -> None:
         """A patch contributes freely where it does not clash, and the generated
@@ -2291,7 +2209,7 @@ class PermissionProjectionTests(SyncCase):
 
                 run_sync(config_root=config_root, home=home)
 
-                self.assertEqual(read(home), expected)
+                assert read(home) == expected
 
     def test_shell_unwrap_hook_carries_deny_reasons_beside_foreign_hooks(
         self,
@@ -2309,11 +2227,11 @@ class PermissionProjectionTests(SyncCase):
         run_sync(config_root=config_root, home=home)
 
         script = home / ".claude/hooks" / UNWRAP_NAME
-        self.assertEqual(script.read_bytes(), unwrap_binary_path().read_bytes())
-        self.assertTrue(os.access(script, os.X_OK))
+        assert script.read_bytes() == unwrap_binary_path().read_bytes()
+        assert os.access(script, os.X_OK)
         hooks = claude_settings(home)["hooks"]["PreToolUse"]
-        self.assertEqual(hooks[0], foreign)
-        self.assertEqual(hooks[1]["matcher"], "Bash|Monitor")
+        assert hooks[0] == foreign
+        assert hooks[1]["matcher"] == "Bash|Monitor"
         # The deployed hook, run as Claude runs it, names the reason for
         # either tool that runs a shell command.
         for tool in ("Bash", "Monitor"):
@@ -2322,7 +2240,8 @@ class PermissionProjectionTests(SyncCase):
                 "tool_input": {"command": "timeout 5 find . -delete"},
                 "cwd": str(home),
             }
-            output = subprocess.run(
+            # The agent runs a hook command through a shell, so the test does too.
+            output = subprocess.run(  # noqa: S602
                 hooks[1]["hooks"][0]["command"],
                 shell=True,
                 input=json.dumps(event),
@@ -2331,16 +2250,14 @@ class PermissionProjectionTests(SyncCase):
                 check=True,
             ).stdout
             with self.subTest(tool=tool):
-                self.assertEqual(
-                    json.loads(output)["hookSpecificOutput"][
-                        "permissionDecisionReason"
-                    ],
-                    "`find . -delete` is denied by the shell rules: use fd",
+                assert (
+                    json.loads(output)["hookSpecificOutput"]["permissionDecisionReason"]
+                    == "`find . -delete` is denied by the shell rules: use fd"
                 )
 
         write_permissions(config_root, deny=[["find"]])
         run_sync(config_root=config_root, home=home)
-        self.assertEqual(len(claude_settings(home)["hooks"]["PreToolUse"]), 2)
+        assert len(claude_settings(home)["hooks"]["PreToolUse"]) == 2
 
     def test_restructure_reaches_the_claude_hook(self) -> None:
         config_root, home = self.new_roots()
@@ -2348,20 +2265,19 @@ class PermissionProjectionTests(SyncCase):
         run_sync(config_root=config_root, home=home)
         sidecar = home / ".claude/shell-unwrap.json"
         # Unset, it is left out.
-        self.assertNotIn("policy", json.loads(sidecar.read_text()))
+        assert "policy" not in json.loads(sidecar.read_text())
 
         write_permissions(config_root, allow=[["git", "status"]], restructure="deny")
         run_sync(config_root=config_root, home=home)
-        self.assertEqual(
-            json.loads(sidecar.read_text())["policy"]["restructure"], "deny"
-        )
+        assert json.loads(sidecar.read_text())["policy"]["restructure"] == "deny"
         (hook,) = claude_settings(home)["hooks"]["PreToolUse"]
         event = {
             "tool_name": "Bash",
             "tool_input": {"command": "$tool status"},
             "cwd": str(home),
         }
-        output = subprocess.run(
+        # The agent runs a hook command through a shell, so the test does too.
+        output = subprocess.run(  # noqa: S602
             hook["hooks"][0]["command"],
             shell=True,
             input=json.dumps(event),
@@ -2370,10 +2286,8 @@ class PermissionProjectionTests(SyncCase):
             check=True,
         ).stdout
         decision = json.loads(output)["hookSpecificOutput"]
-        self.assertEqual(decision["permissionDecision"], "deny")
-        self.assertIn(
-            "name the program literally", decision["permissionDecisionReason"]
-        )
+        assert decision["permissionDecision"] == "deny"
+        assert "name the program literally" in decision["permissionDecisionReason"]
 
     def test_prompts_deny_reaches_the_claude_hook_and_opencode_plugin(self) -> None:
         config_root, home = self.new_roots()
@@ -2383,16 +2297,15 @@ class PermissionProjectionTests(SyncCase):
             home / ".claude/shell-unwrap.json",
             home / ".config/opencode/shell-unwrap.json",
         ):
-            self.assertEqual(
-                json.loads(sidecar.read_text())["policy"]["prompts"], "deny"
-            )
+            assert json.loads(sidecar.read_text())["policy"]["prompts"] == "deny"
         (hook,) = claude_settings(home)["hooks"]["PreToolUse"]
         event = {
             "tool_name": "Bash",
             "tool_input": {"command": "curl x"},
             "cwd": str(home),
         }
-        output = subprocess.run(
+        # The agent runs a hook command through a shell, so the test does too.
+        output = subprocess.run(  # noqa: S602
             hook["hooks"][0]["command"],
             shell=True,
             input=json.dumps(event),
@@ -2401,9 +2314,9 @@ class PermissionProjectionTests(SyncCase):
             check=True,
         ).stdout
         decision = json.loads(output)["hookSpecificOutput"]
-        self.assertEqual(decision["permissionDecision"], "deny")
-        self.assertIn("no allow rule covers", decision["permissionDecisionReason"])
-        self.assertIn("prompts are off", decision["permissionDecisionReason"])
+        assert decision["permissionDecision"] == "deny"
+        assert "no allow rule covers" in decision["permissionDecisionReason"]
+        assert "prompts are off" in decision["permissionDecisionReason"]
 
     def test_rule_strings_split_on_whitespace_and_expand_braces(self) -> None:
         config_root, _ = self.new_roots()
@@ -2423,25 +2336,19 @@ class PermissionProjectionTests(SyncCase):
 
         commands = load_permissions(config_root / "permissions").commands
 
-        self.assertEqual(
-            [describe_rule(rule) for rule in commands.allow],
-            [
-                "gh pr list",
-                "gh pr view",
-                "python --version (exact)",
-                "python3 --version (exact)",
-            ],
-        )
-        self.assertEqual(
-            [(describe_rule(rule), rule.reason) for rule in commands.deny],
-            [
-                (
-                    "gh api +--method POST +--method PUT +-X POST +-X PUT +-f",
-                    "ask the owner",
-                ),
-                ("wt ~ --yes ~ -y", None),
-            ],
-        )
+        assert [describe_rule(rule) for rule in commands.allow] == [
+            "gh pr list",
+            "gh pr view",
+            "python --version (exact)",
+            "python3 --version (exact)",
+        ]
+        assert [(describe_rule(rule), rule.reason) for rule in commands.deny] == [
+            (
+                "gh api +--method POST +--method PUT +-X POST +-X PUT +-f",
+                "ask the owner",
+            ),
+            ("wt ~ --yes ~ -y", None),
+        ]
 
     def test_permission_target_raw_keys_remain_exact(self) -> None:
         config_root, _ = self.new_roots()
@@ -2452,10 +2359,7 @@ class PermissionProjectionTests(SyncCase):
 
         permissions = load_permissions(config_root / "permissions")
 
-        self.assertEqual(
-            permissions.targets.root["opencode"].raw,
-            {"futureNativeKey": True},
-        )
+        assert permissions.targets.root["opencode"].raw == {"futureNativeKey": True}
 
 
 class SourceLoweringTests(SyncCase):
@@ -2465,8 +2369,8 @@ class SourceLoweringTests(SyncCase):
 
         run_sync(config_root=config_root, home=home)
 
-        self.assertEqual((home / ".claude/rules/plain.md").read_text(), "Plain body\n")
-        self.assertEqual((home / ".codex/AGENTS.md").read_text(), "Plain body\n")
+        assert (home / ".claude/rules/plain.md").read_text() == "Plain body\n"
+        assert (home / ".codex/AGENTS.md").read_text() == "Plain body\n"
 
     def test_global_rules_skills_agents_sync(self) -> None:
         config_root, home = self.new_roots()
@@ -2574,11 +2478,9 @@ class SourceLoweringTests(SyncCase):
                 "policy:\n  allow_implicit_invocation: false\n"
             ),
         }
-        self.assertEqual(
-            {path: (home / path).read_text() for path in generated}, generated
-        )
+        assert {path: (home / path).read_text() for path in generated} == generated
         # Codex discovers skills/ and agents/ itself: nothing to register.
-        self.assertEqual(existing(home, [".codex/config.toml"]), [])
+        assert existing(home, [".codex/config.toml"]) == []
 
     def test_target_native_aliases_use_documented_spellings(self) -> None:
         config_root, home = self.new_roots()
@@ -2600,11 +2502,11 @@ class SourceLoweringTests(SyncCase):
         run_sync(config_root=config_root, home=home)
 
         claude_skill = frontmatter(home / ".claude/skills/native/SKILL.md")
-        self.assertIs(claude_skill["disable-model-invocation"], True)
-        self.assertEqual(claude_skill["allowed-tools"], ["Read"])
+        assert claude_skill["disable-model-invocation"] is True
+        assert claude_skill["allowed-tools"] == ["Read"]
         codex_skill = frontmatter(home / ".agents/skills/native/SKILL.md")
-        self.assertNotIn("disable-model-invocation", codex_skill)
-        self.assertEqual(codex_skill["allowed-tools"], ["Bash"])
+        assert "disable-model-invocation" not in codex_skill
+        assert codex_skill["allowed-tools"] == ["Bash"]
 
     def test_a_skill_narrowed_by_only_keeps_each_readers_own_directory(
         self,
@@ -2622,23 +2524,20 @@ class SourceLoweringTests(SyncCase):
 
         run_sync(config_root=config_root, home=home)
 
-        self.assertEqual(
-            {
-                directory: (home / directory / "narrow/SKILL.md").exists()
-                for directory in (
-                    ".agents/skills",
-                    ".claude/skills",
-                    ".codex/skills",
-                    ".config/opencode/skills",
-                )
-            },
-            {
-                ".agents/skills": False,
-                ".claude/skills": True,
-                ".codex/skills": True,
-                ".config/opencode/skills": False,
-            },
-        )
+        assert {
+            directory: (home / directory / "narrow/SKILL.md").exists()
+            for directory in (
+                ".agents/skills",
+                ".claude/skills",
+                ".codex/skills",
+                ".config/opencode/skills",
+            )
+        } == {
+            ".agents/skills": False,
+            ".claude/skills": True,
+            ".codex/skills": True,
+            ".config/opencode/skills": False,
+        }
 
     def test_only_restricts_emission_and_skips_foreign_omits(self) -> None:
         config_root, home = self.new_roots()
@@ -2671,20 +2570,15 @@ class SourceLoweringTests(SyncCase):
         run_sync(config_root=config_root, home=home)
 
         opencode_rule = home / ".config" / "opencode" / "rules" / "opencode-shell.md"
-        self.assertEqual(
-            opencode_rule.read_text(encoding="utf-8"), "OpenCode-only body\n"
+        assert opencode_rule.read_text(encoding="utf-8") == "OpenCode-only body\n"
+        assert not (home / ".claude" / "rules" / "opencode-shell.md").exists()
+        assert "OpenCode-only body" not in (home / ".codex" / "AGENTS.md").read_text(
+            encoding="utf-8"
         )
-        self.assertFalse((home / ".claude" / "rules" / "opencode-shell.md").exists())
-        self.assertNotIn(
-            "OpenCode-only body",
-            (home / ".codex" / "AGENTS.md").read_text(encoding="utf-8"),
-        )
-        self.assertTrue(
-            (home / ".claude" / "skills" / "claude-only" / "SKILL.md").exists()
-        )
-        self.assertFalse(
-            (home / ".config" / "opencode" / "commands" / "claude-only.md").exists()
-        )
+        assert (home / ".claude" / "skills" / "claude-only" / "SKILL.md").exists()
+        assert not (
+            home / ".config" / "opencode" / "commands" / "claude-only.md"
+        ).exists()
 
     def test_skill_frontmatter_reaches_each_reader_in_its_own_vocabulary(self) -> None:
         config_root, home = self.new_roots()
@@ -2724,40 +2618,34 @@ class SourceLoweringTests(SyncCase):
             "metadata": {"owner": "platform"},
             "disable-model-invocation": True,
         }
-        self.assertEqual(
-            frontmatter(home / ".claude/skills/s1/SKILL.md"),
-            {
-                **shared,
-                "paths": ["docs/**"],
-                "when_to_use": "Use when editing docs.",
-                "argument-hint": "[path]",
-                "user-invocable": False,
-                "allowed-tools": ["Read", "Grep"],
-                "disallowed-tools": ["Bash"],
-                "model": "sonnet",
-                "effort": "high",
-                "context": "fork",
-                "agent": "Explore",
-                "shell": "bash",
-            },
-        )
-        self.assertEqual(
-            frontmatter(home / ".agents/skills/s1/SKILL.md"),
-            {**shared, "compatibility": "opencode"},
-        )
+        assert frontmatter(home / ".claude/skills/s1/SKILL.md") == {
+            **shared,
+            "paths": ["docs/**"],
+            "when_to_use": "Use when editing docs.",
+            "argument-hint": "[path]",
+            "user-invocable": False,
+            "allowed-tools": ["Read", "Grep"],
+            "disallowed-tools": ["Bash"],
+            "model": "sonnet",
+            "effort": "high",
+            "context": "fork",
+            "agent": "Explore",
+            "shell": "bash",
+        }
+        assert frontmatter(home / ".agents/skills/s1/SKILL.md") == {
+            **shared,
+            "compatibility": "opencode",
+        }
         # Codex and OpenCode share one copy; Claude keeps its own.
-        self.assertEqual(
-            existing(
-                home,
-                [
-                    ".agents/skills/s1",
-                    ".claude/skills/s1",
-                    ".codex/skills/s1",
-                    ".config/opencode/skills/s1",
-                ],
-            ),
-            [".agents/skills/s1", ".claude/skills/s1"],
-        )
+        assert existing(
+            home,
+            [
+                ".agents/skills/s1",
+                ".claude/skills/s1",
+                ".codex/skills/s1",
+                ".config/opencode/skills/s1",
+            ],
+        ) == [".agents/skills/s1", ".claude/skills/s1"]
 
     def test_codex_explicit_skill_policy_merges_with_openai_metadata(self) -> None:
         rows = (
@@ -2814,12 +2702,12 @@ class SourceLoweringTests(SyncCase):
                 run_sync(config_root=config_root, home=home)
 
                 skill = home / ".agents/skills/explicit"
-                self.assertEqual(
-                    safe_load_yaml((skill / "agents/openai.yaml").read_text()),
-                    expected,
+                assert (
+                    safe_load_yaml((skill / "agents/openai.yaml").read_text())
+                    == expected
                 )
-                self.assertIn(
-                    "disable-model-invocation: true", (skill / "SKILL.md").read_text()
+                assert (
+                    "disable-model-invocation: true" in (skill / "SKILL.md").read_text()
                 )
 
     def test_bundled_skill_scripts_keep_owner_execute_bit(self) -> None:
@@ -2832,9 +2720,9 @@ class SourceLoweringTests(SyncCase):
         for root in roots:
             with self.subTest(root=root):
                 script = root / "scripts/poll.sh"
-                self.assertEqual(stat.S_IMODE(script.stat().st_mode), 0o700)
+                assert stat.S_IMODE(script.stat().st_mode) == 448
                 notes = root / "references/notes.md"
-                self.assertEqual(stat.S_IMODE(notes.stat().st_mode), 0o600)
+                assert stat.S_IMODE(notes.stat().st_mode) == 384
 
         # Content is unchanged, so this only passes if the writer reconciles
         # mode independently of the content-equality short circuit.
@@ -2842,7 +2730,7 @@ class SourceLoweringTests(SyncCase):
         deployed.chmod(0o600)
         run_sync(config_root=config_root, home=home)
 
-        self.assertEqual(stat.S_IMODE(deployed.stat().st_mode), 0o700)
+        assert stat.S_IMODE(deployed.stat().st_mode) == 448
 
     def test_bundled_skill_scripts_are_allowed_wherever_a_copy_lives(
         self,
@@ -2870,15 +2758,15 @@ class SourceLoweringTests(SyncCase):
             ],
         )
 
-        self.assertEqual(
-            [verdict["decision"] for verdict in judged.values()],
-            ["allow"] * 5 + ["ask"],
-        )
+        assert [verdict["decision"] for verdict in judged.values()] == ["allow"] * 5 + [
+            "ask"
+        ]
         # Codex's PermissionRequest hook lets the script leave the sandbox.
         config = tomllib.loads((home / ".codex/config.toml").read_text())
         (request,) = config["hooks"]["PermissionRequest"]
         event = {"tool_name": "Bash", "tool_input": {"command": f"~/.agents/{script}"}}
-        answer = subprocess.run(
+        # The agent runs a hook command through a shell, so the test does too.
+        answer = subprocess.run(  # noqa: S602
             request["hooks"][0]["command"],
             shell=True,
             input=json.dumps(event),
@@ -2887,7 +2775,7 @@ class SourceLoweringTests(SyncCase):
             text=True,
             check=True,
         ).stdout
-        self.assertIn('"behavior":"allow"', answer)
+        assert '"behavior":"allow"' in answer
 
     def test_claude_and_opencode_agents_keep_their_native_fields(self) -> None:
         config_root, home = self.new_roots()
@@ -2953,57 +2841,45 @@ class SourceLoweringTests(SyncCase):
         run_sync(config_root=config_root, home=home)
 
         claude = frontmatter(home / ".claude/agents/reviewer.md")
-        self.assertEqual(
-            {key: value for key, value in claude.items() if key != "effort"},
-            {
-                "name": "reviewer",
-                "description": "Reviewer agent",
-                "tools": ["Read", "mcp__github", "mcp__jaeger__*"],
-                "disallowedTools": ["mcp__*", "Edit"],
-                "permissionMode": "acceptEdits",
-                "isolation": "worktree",
-                "memory": "project",
-                "mcpServers": ["docs"],
-                "autoCompactWindow": 100000,
-                "omitClaudeMd": True,
-                "observer": "watcher",
-            },
-        )
-        self.assertEqual(
-            frontmatter(home / ".claude/agents/denylist.md"),
-            {
-                "name": "denylist",
-                "description": "Denylist agent",
-                "disallowedTools": ["Edit", "Write"],
-            },
-        )
+        assert {key: value for key, value in claude.items() if key != "effort"} == {
+            "name": "reviewer",
+            "description": "Reviewer agent",
+            "tools": ["Read", "mcp__github", "mcp__jaeger__*"],
+            "disallowedTools": ["mcp__*", "Edit"],
+            "permissionMode": "acceptEdits",
+            "isolation": "worktree",
+            "memory": "project",
+            "mcpServers": ["docs"],
+            "autoCompactWindow": 100000,
+            "omitClaudeMd": True,
+            "observer": "watcher",
+        }
+        assert frontmatter(home / ".claude/agents/denylist.md") == {
+            "name": "denylist",
+            "description": "Denylist agent",
+            "disallowedTools": ["Edit", "Write"],
+        }
         # Only native ConfigAgent.Info keys, so OpenCode skips its v1 migration;
         # the id comes from the file name.
-        self.assertEqual(
-            frontmatter(home / ".config/opencode/agents/reviewer.md"),
-            {
-                "description": "Reviewer agent",
-                "request": {"body": {"reasoningEffort": "high", "temperature": 0.1}},
-                "mode": "subagent",
-                "hidden": True,
-                "steps": 5,
-                "disabled": False,
-                "permissions": [
-                    {"action": "shell", "resource": "*", "effect": "ask"},
-                    {"action": "shell", "resource": "git diff*", "effect": "allow"},
-                    {"action": "subagent", "resource": "*", "effect": "deny"},
-                ],
-            },
-        )
-        self.assertEqual(
-            frontmatter(home / ".config/opencode/agents/second.md"),
-            {
-                "description": "Second agent",
-                "request": {"body": {"reasoningEffort": "model-specific"}},
-                "mode": "subagent",
-                "permissions": [{"action": "edit", "resource": "*", "effect": "deny"}],
-            },
-        )
+        assert frontmatter(home / ".config/opencode/agents/reviewer.md") == {
+            "description": "Reviewer agent",
+            "request": {"body": {"reasoningEffort": "high", "temperature": 0.1}},
+            "mode": "subagent",
+            "hidden": True,
+            "steps": 5,
+            "disabled": False,
+            "permissions": [
+                {"action": "shell", "resource": "*", "effect": "ask"},
+                {"action": "shell", "resource": "git diff*", "effect": "allow"},
+                {"action": "subagent", "resource": "*", "effect": "deny"},
+            ],
+        }
+        assert frontmatter(home / ".config/opencode/agents/second.md") == {
+            "description": "Second agent",
+            "request": {"body": {"reasoningEffort": "model-specific"}},
+            "mode": "subagent",
+            "permissions": [{"action": "edit", "resource": "*", "effect": "deny"}],
+        }
 
     def test_opencode_takes_a_portable_color_as_hex(self) -> None:
         """OpenCode 2 accepts only hex, so a Claude color name maps to one and
@@ -3024,9 +2900,9 @@ class SourceLoweringTests(SyncCase):
                 run_sync(config_root=config_root, home=home)
 
                 opencode = frontmatter(home / ".config/opencode/agents/reviewer.md")
-                self.assertEqual(opencode["color"], expected)
-                self.assertEqual(
-                    frontmatter(home / ".claude/agents/reviewer.md")["color"], "blue"
+                assert opencode["color"] == expected
+                assert (
+                    frontmatter(home / ".claude/agents/reviewer.md")["color"] == "blue"
                 )
 
     def test_opencode_command_target_fields_override_execution(self) -> None:
@@ -3052,11 +2928,11 @@ class SourceLoweringTests(SyncCase):
         opencode_command = (
             home / ".config" / "opencode" / "commands" / "review.md"
         ).read_text(encoding="utf-8")
-        self.assertIn("description: OpenCode description", opencode_command)
-        self.assertIn("agent: explore", opencode_command)
-        self.assertIn("subagent: true", opencode_command)
-        self.assertIn("model: opencode/model", opencode_command)
-        self.assertIn("Review $ARGUMENTS and @src/file.py.", opencode_command)
+        assert "description: OpenCode description" in opencode_command
+        assert "agent: explore" in opencode_command
+        assert "subagent: true" in opencode_command
+        assert "model: opencode/model" in opencode_command
+        assert "Review $ARGUMENTS and @src/file.py." in opencode_command
 
     def test_codex_config_preserves_existing_content(self) -> None:
         config_root, home = self.new_roots()
@@ -3073,7 +2949,7 @@ class SourceLoweringTests(SyncCase):
 
         run_sync(config_root=config_root, home=home)
 
-        self.assertEqual((home / ".codex" / "config.toml").read_text(), config)
+        assert (home / ".codex" / "config.toml").read_text() == config
 
 
 class NativePreservationTests(SyncCase):
@@ -3104,10 +2980,10 @@ class NativePreservationTests(SyncCase):
         run_sync(config_root=config_root, home=home)
 
         claude = claude_settings(home)
-        self.assertEqual(claude["permissions"]["allow"], ["Read"])
-        self.assertEqual(claude["permissions"]["deny"], ["Write"])
-        self.assertEqual(claude["model"], "opus")
-        self.assertNotIn("statusLine", claude)
+        assert claude["permissions"]["allow"] == ["Read"]
+        assert claude["permissions"]["deny"] == ["Write"]
+        assert claude["model"] == "opus"
+        assert "statusLine" not in claude
 
 
 def pi_file_judgments(
@@ -3166,7 +3042,7 @@ class PiTargetTests(SyncCase):
 
         run_sync(config_root=config_root, home=home)
 
-        self.assertEqual(
+        assert (
             pi_file_judgments(
                 home,
                 {
@@ -3181,28 +3057,24 @@ class PiTargetTests(SyncCase):
                     ("~/.pi/agent/skills/local/SKILL.md", False): "allow",
                     ("~/.pi/agent/auth.json", False): "ask",
                 },
-            ),
-            {},
+            )
+            == {}
         )
-        self.assertEqual(
-            self.pi_permissions(home),
-            {
-                "permission": {
-                    "*": "allow",
-                    "bash": {"*": "allow"},
-                    "external_directory": "allow",
-                    "mcp": {"browser:click": "ask"},
-                }
-            },
-        )
-        self.assertEqual(
-            load_json(home / ".pi/agent/mcp.json")["mcpServers"]["browser"],
-            {"command": "browser-mcp", "description": "A browser."},
-        )
-        self.assertEqual(
-            load_json(home / ".pi/agent/settings.json")["packages"],
-            ["npm:@gotgenes/pi-permission-system@46.1.0"],
-        )
+        assert self.pi_permissions(home) == {
+            "permission": {
+                "*": "allow",
+                "bash": {"*": "allow"},
+                "external_directory": "allow",
+                "mcp": {"browser:click": "ask"},
+            }
+        }
+        assert load_json(home / ".pi/agent/mcp.json")["mcpServers"]["browser"] == {
+            "command": "browser-mcp",
+            "description": "A browser.",
+        }
+        assert load_json(home / ".pi/agent/settings.json")["packages"] == [
+            "npm:@gotgenes/pi-permission-system@46.1.0"
+        ]
 
     def test_permission_system_installs_only_when_something_needs_it(self) -> None:
         """An agent deny alone installs it, with a permissive base so the
@@ -3213,8 +3085,8 @@ class PiTargetTests(SyncCase):
 
         run_sync(config_root=config_root, home=home)
 
-        self.assertEqual((home / ".pi/agent/AGENTS.md").read_text(), "Global\n\nRule\n")
-        self.assertFalse((home / ".pi/agent/settings.json").exists())
+        assert (home / ".pi/agent/AGENTS.md").read_text() == "Global\n\nRule\n"
+        assert not (home / ".pi/agent/settings.json").exists()
 
         write(
             config_root / "agents" / "reader.md",
@@ -3222,17 +3094,15 @@ class PiTargetTests(SyncCase):
         )
         run_sync(config_root=config_root, home=home)
 
-        self.assertEqual(
-            self.pi_permissions(home)["permission"],
-            {"*": "allow", "bash": {"*": "allow"}, "external_directory": "allow"},
-        )
-        self.assertEqual(
-            load_json(home / ".pi/agent/settings.json")["packages"],
-            [
-                "npm:@gotgenes/pi-permission-system@46.1.0",
-                "npm:@gotgenes/pi-subagents@26.0.2",
-            ],
-        )
+        assert self.pi_permissions(home)["permission"] == {
+            "*": "allow",
+            "bash": {"*": "allow"},
+            "external_directory": "allow",
+        }
+        assert load_json(home / ".pi/agent/settings.json")["packages"] == [
+            "npm:@gotgenes/pi-permission-system@46.1.0",
+            "npm:@gotgenes/pi-subagents@26.0.2",
+        ]
 
     def test_a_patch_cannot_write_command_policy(self) -> None:
         config_root, home = self.new_roots()
@@ -3242,7 +3112,7 @@ class PiTargetTests(SyncCase):
             "set:\n  /permission/bash/rm *: allow\n",
         )
 
-        with self.assertRaisesRegex(PatchError, "cannot touch /permission/bash"):
+        with pytest.raises(PatchError, match="cannot touch /permission/bash"):
             run_sync(config_root=config_root, home=home)
 
     def test_patches_install_and_configure_autoformat(self) -> None:
@@ -3259,14 +3129,12 @@ class PiTargetTests(SyncCase):
 
         run_sync(config_root=config_root, home=home)
 
-        self.assertEqual(
-            load_json(home / ".pi/agent/settings.json")["packages"],
-            ["npm:@gotgenes/pi-autoformat@5.1.11"],
-        )
-        self.assertEqual(
-            load_json(home / ".pi/agent/extensions/pi-autoformat/config.json"),
-            {"chains": {".toml": [{"fallback": ["taplo"]}]}},
-        )
+        assert load_json(home / ".pi/agent/settings.json")["packages"] == [
+            "npm:@gotgenes/pi-autoformat@5.1.11"
+        ]
+        assert load_json(home / ".pi/agent/extensions/pi-autoformat/config.json") == {
+            "chains": {".toml": [{"fallback": ["taplo"]}]}
+        }
 
     def test_a_command_becomes_a_prompt_template(self) -> None:
         config_root, home = self.new_roots()
@@ -3282,10 +3150,10 @@ class PiTargetTests(SyncCase):
 
         run_sync(config_root=config_root, home=home)
 
-        self.assertEqual(
-            (home / ".pi/agent/prompts/review.md").read_text(),
-            "---\ndescription: Review a change\nargument-hint: '[focus]'\n---\n\n"
-            "Review $ARGUMENTS\n",
+        assert (
+            (home / ".pi/agent/prompts/review.md").read_text()
+            == "---\ndescription: Review a change\nargument-hint: '[focus]'\n---\n\n"
+            "Review $ARGUMENTS\n"
         )
 
 

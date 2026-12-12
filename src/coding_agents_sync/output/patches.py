@@ -80,6 +80,28 @@ def _validate_conflicts(operations: list[Operation]) -> None:
                 )
 
 
+def _section_operations(parsed: dict[Any, Any], path: Path) -> list[Operation]:
+    """The operations of the `set`, `replace`, `extend`, and `overlay` sections."""
+    operations: list[Operation] = []
+    for kind in ("set", "replace", "extend", "overlay"):
+        values = parsed.get(kind, {})
+        if not isinstance(values, dict):
+            raise PatchError(f"invalid {kind} section: {path}")
+        for raw_pointer, value in values.items():
+            if not isinstance(raw_pointer, str):
+                raise PatchError(f"invalid {kind} pointer: {path}")
+            if kind == "set" and isinstance(value, Mapping):
+                raise PatchError(f"mapping-valued set at {raw_pointer}")
+            if kind == "replace" and not isinstance(value, Mapping):
+                raise PatchError(f"non-mapping replace at {raw_pointer}")
+            if kind == "extend" and not isinstance(value, list):
+                raise PatchError(f"non-list extend at {raw_pointer}")
+            if kind == "overlay" and not isinstance(value, Mapping):
+                raise PatchError(f"non-mapping overlay at {raw_pointer}")
+            operations.append(Operation(kind, decode_pointer(raw_pointer), value))
+    return operations
+
+
 def load_patch(path: Path) -> Patch:
     if not path.exists():
         return Patch()
@@ -99,23 +121,7 @@ def load_patch(path: Path) -> Patch:
     # A disabled patch writes nothing, so the values it recorded retire.
     if not enabled:
         return Patch()
-    operations: list[Operation] = []
-    for kind in ("set", "replace", "extend", "overlay"):
-        values = parsed.get(kind, {})
-        if not isinstance(values, dict):
-            raise PatchError(f"invalid {kind} section: {path}")
-        for raw_pointer, value in values.items():
-            if not isinstance(raw_pointer, str):
-                raise PatchError(f"invalid {kind} pointer: {path}")
-            if kind == "set" and isinstance(value, Mapping):
-                raise PatchError(f"mapping-valued set at {raw_pointer}")
-            if kind == "replace" and not isinstance(value, Mapping):
-                raise PatchError(f"non-mapping replace at {raw_pointer}")
-            if kind == "extend" and not isinstance(value, list):
-                raise PatchError(f"non-list extend at {raw_pointer}")
-            if kind == "overlay" and not isinstance(value, Mapping):
-                raise PatchError(f"non-mapping overlay at {raw_pointer}")
-            operations.append(Operation(kind, decode_pointer(raw_pointer), value))
+    operations = _section_operations(parsed, path)
     deletes = parsed.get("delete", [])
     if not isinstance(deletes, list) or not all(
         isinstance(item, str) for item in deletes

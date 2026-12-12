@@ -119,7 +119,7 @@ def test_agent_controls_and_model_policy_compile_to_toml(tmp_path: Path) -> None
 
 
 @pytest.mark.parametrize(
-    "kind,native,match",
+    ("kind", "native", "match"),
     [
         (
             "skill",

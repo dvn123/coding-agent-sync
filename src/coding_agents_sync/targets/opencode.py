@@ -174,7 +174,7 @@ def _validate_patch(patch: NativePatch) -> None:
         if touches(operation.pointer, ("permission",)):
             pointer = display_pointer(operation.pointer)
             raise PatchError(f"opencode patch cannot touch {pointer}; use /permissions")
-        elif touches(operation.pointer, ("permissions",)) and not (
+        if touches(operation.pointer, ("permissions",)) and not (
             operation.kind == "extend"
             and operation.pointer == ("permissions",)
             and all(
@@ -188,37 +188,7 @@ def _validate_patch(patch: NativePatch) -> None:
             )
 
 
-def compile_opencode(ctx: SyncContext, sources: SourceBundle) -> Plan:
-    em = Emitter(
-        ctx,
-        "opencode",
-        "OpenCode",
-        ctx.home / ".config" / "opencode",
-        {"rules": "file", "skills": "dir", "commands": "file", "agents": "file"},
-        {"opencode": ("opencode.json", "opencode")},
-    )
-    root = em.root
-    sources = with_skill_scripts(sources, "opencode", root, ctx.home)
-    globals_ = em.resolve(sources.globals[:1])
-    rules_ = em.resolve(sources.rules)
-    for item in globals_:
-        em.file("AGENTS.md", instructions(item.source))
-    for item in rules_:
-        em.file(f"rules/{item.source.stem}.md", instructions(item.source))
-    for skill in sources.skills:
-        if applies_to(skill, "opencode") and not shared_skill(skill):
-            tree, issues = opencode_skill(skill, root / "skills")
-            em.diagnostics += issues
-            em.trees += tree
-    for item in em.resolve(sources.commands, OpenCodeCommandNative):
-        command = item.source
-        canonical: dict[str, Any] = {"description": command.description}
-        if command.execution.agent:
-            canonical["agent"] = command.execution.agent
-        if command.execution.subtask:
-            canonical["subagent"] = True
-        meta = em.meta(command.path, canonical, item.native, item.raw)
-        em.file(f"commands/{command.path.name}", markdown(meta, command.body))
+def _emit_agents(em: Emitter, sources: SourceBundle) -> None:
     for item in em.resolve(sources.agents, OpenCodeAgentNative):
         agent, native = item.source, item.native
         effort = agent.effort
@@ -264,12 +234,46 @@ def compile_opencode(ctx: SyncContext, sources: SourceBundle) -> Plan:
                 agent.path,
             )
         em.file(f"agents/{agent.path.name}", markdown(meta, agent.body))
+
+
+def compile_opencode(ctx: SyncContext, sources: SourceBundle) -> Plan:
+    em = Emitter(
+        ctx,
+        "opencode",
+        "OpenCode",
+        ctx.home / ".config" / "opencode",
+        {"rules": "file", "skills": "dir", "commands": "file", "agents": "file"},
+        {"opencode": ("opencode.json", "opencode")},
+    )
+    root = em.root
+    sources = with_skill_scripts(sources, "opencode", root, ctx.home)
+    globals_ = em.resolve(sources.globals[:1])
+    rules_ = em.resolve(sources.rules)
+    for item in globals_:
+        em.file("AGENTS.md", instructions(item.source))
+    for item in rules_:
+        em.file(f"rules/{item.source.stem}.md", instructions(item.source))
+    for skill in sources.skills:
+        if applies_to(skill, "opencode") and not shared_skill(skill):
+            tree, issues = opencode_skill(skill, root / "skills")
+            em.diagnostics += issues
+            em.trees += tree
+    for item in em.resolve(sources.commands, OpenCodeCommandNative):
+        command = item.source
+        canonical: dict[str, Any] = {"description": command.description}
+        if command.execution.agent:
+            canonical["agent"] = command.execution.agent
+        if command.execution.subtask:
+            canonical["subagent"] = True
+        meta = em.meta(command.path, canonical, item.native, item.raw)
+        em.file(f"commands/{command.path.name}", markdown(meta, command.body))
+    _emit_agents(em, sources)
     tools = em.folded_tools(permissions := sources.permissions)
     if permissions:
         em.file(f"plugins/{UNWRAP_PLUGIN_NAME}", UNWRAP_PLUGIN.read_bytes())
         em.files += [
             unwrap_binary(root / UNWRAP_NAME, root),
-            unwrap_policy_file(root / UNWRAP_RULES, root, sources, tools),
+            unwrap_policy_file(root / UNWRAP_RULES, root, sources, permissions, tools),
         ]
     servers = em.mcp_servers(sources)
     em.values += _permissions(sources, root / "opencode.json", servers)

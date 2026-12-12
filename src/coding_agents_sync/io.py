@@ -47,12 +47,14 @@ class _StrictLoader(_SafeLoader):
 
 
 def load_yaml(text: str) -> Any:
-    return yaml.load(text, Loader=_StrictLoader)
+    # _StrictLoader extends the safe loader.
+    return yaml.load(text, Loader=_StrictLoader)  # noqa: S506
 
 
 def safe_load_yaml(text: str | bytes) -> Any:
     """`yaml.safe_load`, through libyaml when available."""
-    return yaml.load(text, Loader=_SafeLoader)
+    # _SafeLoader is yaml.SafeLoader or its libyaml twin.
+    return yaml.load(text, Loader=_SafeLoader)  # noqa: S506
 
 
 def split_frontmatter(text: str) -> tuple[str | None, str]:
@@ -81,21 +83,21 @@ def write_bytes(path: Path, content: bytes, *, executable: bool = False) -> None
         if (desired := owner_execute_mode(path, executable)) != (
             path.stat().st_mode & 0o777
         ):
-            os.chmod(path, desired)
+            path.chmod(desired)
         return
     path.parent.mkdir(parents=True, exist_ok=True)
     mode = owner_execute_mode(path, executable)
-    descriptor, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    descriptor, name = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    temporary = Path(name)
     try:
         with os.fdopen(descriptor, "wb") as stream:
             stream.write(content)
             stream.flush()
             os.fsync(stream.fileno())
-        os.chmod(temporary, mode)
-        os.replace(temporary, path)
+        temporary.chmod(mode)
+        temporary.replace(path)
     finally:
-        if os.path.exists(temporary):
-            os.unlink(temporary)
+        temporary.unlink(missing_ok=True)
 
 
 def _managed_path(root: Path, name: str) -> Path:

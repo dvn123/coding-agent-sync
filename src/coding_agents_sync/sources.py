@@ -385,19 +385,9 @@ class WorkspacePermissions(StrictModel):
 # Each lists the options that keep it the same command, through which
 # shell-unwrap carries an allow to what it runs (`*` for every option its
 # grammar reads); none by default.
-DEFAULT_WRAPPERS: dict[str, tuple[str, ...]] = {
-    name: ()
-    for name in (
-        "command",
-        "env",
-        "nice",
-        "nohup",
-        "stdbuf",
-        "time",
-        "timeout",
-        "xargs",
-    )
-}
+DEFAULT_WRAPPERS: dict[str, tuple[str, ...]] = dict.fromkeys(
+    ("command", "env", "nice", "nohup", "stdbuf", "time", "timeout", "xargs"), ()
+)
 type WrapperOption = Annotated[
     str, StringConstraints(pattern=r"^(?:-[A-Za-z0-9_./,@%+=~-]*|\*)$")
 ]

@@ -70,7 +70,7 @@ def test_plan_rejects_generated_manifest_collision(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     "relative",
-    (Path("../escape"), Path("/escape"), Path("")),
+    [Path("../escape"), Path("/escape"), Path()],
 )
 def test_plan_rejects_unsafe_owned_tree_entries(tmp_path: Path, relative: Path) -> None:
     plan = Plan(
@@ -97,7 +97,7 @@ def test_plan_rejects_duplicate_owned_tree_entries(tmp_path: Path) -> None:
 
 
 def test_plan_rejects_relative_output_path() -> None:
-    plan = Plan(files=(OwnedFile(Path("relative"), b"generated", Path(".")),))
+    plan = Plan(files=(OwnedFile(Path("relative"), b"generated", Path()),))
 
     with pytest.raises(ValueError, match="OwnedFile path must be absolute"):
         preflight_plan(plan)

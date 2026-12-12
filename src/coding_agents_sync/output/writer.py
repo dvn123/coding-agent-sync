@@ -187,33 +187,7 @@ def _validate_paths(plan: Plan) -> None:
         _absolute(patch.path, "NativePatch path")
 
 
-def _validate_plan(plan: Plan) -> None:
-    _validate_paths(plan)
-    for diagnostic in plan.diagnostics:
-        if diagnostic.level == "error":
-            source = f": {diagnostic.source}" if diagnostic.source else ""
-            raise ValueError(f"{diagnostic.message}{source}")
-
-    paths = _output_paths(plan)
-    earlier = _PathIndex()
-    for index, path in enumerate(paths):
-        if earlier.overlaps(path):
-            other = _first_overlap(path, paths[:index])
-            raise ManagedEntryConflict(
-                f"Overlapping generated paths: {path} and {other}"
-            )
-        earlier.add(path)
-
-    content_paths = _content_paths(plan)
-    content = _PathIndex(content_paths)
-    for root, _ in _managed_groups(plan):
-        manifest = root / MANAGED_MANIFEST
-        if content.overlaps(manifest):
-            path = _first_overlap(manifest, content_paths)
-            raise ManagedEntryConflict(
-                f"Generated output overlaps managed manifest: {path} and {manifest}"
-            )
-
+def _validate_native_pointers(plan: Plan) -> None:
     # Generated pointers own their output outright, so any overlap between two
     # of them is ambiguous. A patch may additionally contribute to a generated
     # pointer, but only by agreeing with it or adding to a container the
@@ -249,6 +223,36 @@ def _validate_plan(plan: Plan) -> None:
                 raise ValueError(
                     f"Overlapping native pointers: {target} {operation.pointer}"
                 )
+
+
+def _validate_plan(plan: Plan) -> None:
+    _validate_paths(plan)
+    for diagnostic in plan.diagnostics:
+        if diagnostic.level == "error":
+            source = f": {diagnostic.source}" if diagnostic.source else ""
+            raise ValueError(f"{diagnostic.message}{source}")
+
+    paths = _output_paths(plan)
+    earlier = _PathIndex()
+    for index, path in enumerate(paths):
+        if earlier.overlaps(path):
+            other = _first_overlap(path, paths[:index])
+            raise ManagedEntryConflict(
+                f"Overlapping generated paths: {path} and {other}"
+            )
+        earlier.add(path)
+
+    content_paths = _content_paths(plan)
+    content = _PathIndex(content_paths)
+    for root, _ in _managed_groups(plan):
+        manifest = root / MANAGED_MANIFEST
+        if content.overlaps(manifest):
+            path = _first_overlap(manifest, content_paths)
+            raise ManagedEntryConflict(
+                f"Generated output overlaps managed manifest: {path} and {manifest}"
+            )
+
+    _validate_native_pointers(plan)
     for path in [
         *(value.path for value in plan.native_values),
         *(patch.path for patch in plan.native_patches),

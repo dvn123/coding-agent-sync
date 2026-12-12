@@ -111,7 +111,9 @@ def _unwrap_hook(
     }
     em.files += [
         unwrap_binary(script, em.root),
-        unwrap_policy_file(script.with_suffix(".json"), em.root, sources, decided),
+        unwrap_policy_file(
+            script.with_suffix(".json"), em.root, sources, permissions, decided
+        ),
     ]
     command = f"{shlex.quote(script.as_posix())} antigravity"
     em.set(
