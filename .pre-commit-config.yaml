@@ -87,7 +87,7 @@ repos:
         priority: 20
       - id: ty
         name: ty
-        entry: uv run --locked ty check
+        entry: uv run --locked ty check --error-on-warning
         language: system
         types: [python]
         pass_filenames: false
@@ -100,7 +100,7 @@ repos:
         priority: 20
       - id: zizmor
         name: zizmor
-        entry: zizmor --offline
+        entry: zizmor --offline --pedantic
         language: system
         files: ^\.github/workflows/
         priority: 20
