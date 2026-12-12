@@ -1,0 +1,96 @@
+# prek (pre-commit compatible). `prek install` once per clone; `just lint` runs every
+# hook over the tree. CI runs `coding-agents-check` instead, which needs only uv.
+#
+# Formatters come first, then the checks read what they wrote. Hooks with the same
+# priority run at the same time: the formatters in one group each own different file
+# types, and the checks change nothing.
+#
+# Never formatted: golden files and fixtures, which tests compare byte for byte, and
+# agent instructions, skills and the examples that show them.
+default_stages: [pre-commit, manual]
+
+repos:
+  - repo: builtin
+    hooks:
+      - id: trailing-whitespace
+        priority: 0
+        exclude: &untouched ^(tests/(golden|fixtures)/|examples/|AGENTS\.md$)
+      - id: end-of-file-fixer
+        priority: 1
+        exclude: *untouched
+
+  - repo: local
+    hooks:
+      # Formatters.
+      - id: ruff
+        name: ruff
+        entry: uv run --locked ruff check --fix
+        stage_fixed: true
+        language: system
+        types: [python]
+        priority: 10
+      - id: ruff-format
+        name: ruff format
+        entry: uv run --locked ruff format
+        stage_fixed: true
+        language: system
+        types: [python]
+        priority: 11
+      - id: taplo
+        name: taplo fmt
+        entry: taplo fmt
+        stage_fixed: true
+        language: system
+        files: \.toml$
+        exclude: *untouched
+        priority: 10
+      - id: yamlfmt
+        name: yamlfmt
+        entry: yamlfmt
+        stage_fixed: true
+        language: system
+        files: \.ya?ml$
+        exclude: *untouched
+        priority: 10
+      - id: biome
+        name: biome check
+        entry: biome check --write
+        stage_fixed: true
+        language: system
+        files: \.(jsonc?|[cm]?js)$
+        exclude: *untouched
+        priority: 10
+      - id: rumdl
+        name: rumdl check
+        entry: rumdl check --fix
+        stage_fixed: true
+        language: system
+        files: \.md$
+        exclude: *untouched
+        priority: 10
+
+      # Checks.
+      - id: ty
+        name: ty
+        entry: uv run --locked ty check
+        language: system
+        types: [python]
+        pass_filenames: false
+        priority: 20
+      - id: actionlint
+        name: actionlint
+        entry: actionlint
+        language: system
+        files: ^\.github/workflows/
+        priority: 20
+      - id: zizmor
+        name: zizmor
+        entry: zizmor --offline
+        language: system
+        files: ^\.github/workflows/
+        priority: 20
+
+  - repo: builtin
+    hooks:
+      - id: check-merge-conflict
+        priority: 20

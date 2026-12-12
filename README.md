@@ -170,3 +170,6 @@ The validation command runs Ruff formatting, Ruff linting, ty, and
 pytest. It does not launch installed coding agents; the
 `coding-agent-capabilities` project does that.
 
+`just lint` formats every file type, then runs the linters, with the
+[prek](https://prek.j178.dev) hooks in `.pre-commit-config.yaml`; run
+`prek install` once per clone so commits run them too.
