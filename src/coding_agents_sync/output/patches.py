@@ -1,6 +1,7 @@
 from collections.abc import Mapping, MutableMapping
 from copy import deepcopy
 from dataclasses import dataclass
+from itertools import pairwise
 from pathlib import Path
 from typing import Any, Literal
 
@@ -61,6 +62,11 @@ class Patch:
 
 
 def _validate_conflicts(operations: list[Operation]) -> None:
+    # A pointer sorts right before the pointers it prefixes, so any overlap
+    # shows between neighbours; the pairwise scan below then names the first.
+    pointers = sorted(operation.pointer for operation in operations)
+    if not any(touches(left, right) for left, right in pairwise(pointers)):
+        return
     for index, operation in enumerate(operations):
         for other in operations[:index]:
             if operation.pointer == other.pointer:

@@ -73,23 +73,39 @@ def _mcp_fields(server: McpServerSource, command: str | None) -> dict[str, Any]:
     }
 
 
+def _bundled_paths(source_dir: Path) -> dict[Path, Path]:
+    paths = {
+        path.relative_to(source_dir): path
+        for path in source_dir.rglob("*")
+        if path.is_file() and not path.is_symlink()
+    }
+    return {
+        relative: path
+        for relative, path in paths.items()
+        if not is_incidental(relative)
+    }
+
+
+def _executables(paths: Mapping[Path, Path]) -> frozenset[Path]:
+    return frozenset(
+        relative
+        for relative, path in paths.items()
+        if path.stat().st_mode & stat.S_IXUSR
+    )
+
+
 def bundled_files(source_dir: Path) -> tuple[dict[Path, bytes], frozenset[Path]]:
     """Bundled skill files by relative path, plus the owner-executable subset."""
-    paths = [
-        path
-        for path in source_dir.rglob("*")
-        if path.is_file()
-        and not path.is_symlink()
-        and not is_incidental(path.relative_to(source_dir))
-    ]
+    paths = _bundled_paths(source_dir)
     return (
-        {path.relative_to(source_dir): path.read_bytes() for path in paths},
-        frozenset(
-            path.relative_to(source_dir)
-            for path in paths
-            if path.stat().st_mode & stat.S_IXUSR
-        ),
+        {relative: path.read_bytes() for relative, path in paths.items()},
+        _executables(paths),
     )
+
+
+def bundled_executables(source_dir: Path) -> frozenset[Path]:
+    """The owner-executable bundled skill files, without reading them."""
+    return _executables(_bundled_paths(source_dir))
 
 
 def with_skill_scripts(
@@ -120,7 +136,7 @@ def with_skill_scripts(
             else skills_root.as_posix()
             for skills_root in roots
         ]
-        for relative in sorted(bundled_files(skill.source_dir)[1]):
+        for relative in sorted(bundled_executables(skill.source_dir)):
             for base in bases:
                 path = f"{base}/{skill.source_dir.name}/{relative.as_posix()}"
                 try:

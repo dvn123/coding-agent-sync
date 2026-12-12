@@ -6,6 +6,7 @@ import pytest
 import yaml
 
 from coding_agents_sync import run_sync
+from coding_agents_sync.io import safe_load_yaml
 
 
 def source(root: Path, kind: str, native: dict, **extra) -> Path:
@@ -60,7 +61,7 @@ def test_skill_metadata_merges_and_retires_without_touching_source(
         }
     }
     expected["interface"] = expected["interface"] | {"brand_color": "#112233"}
-    assert yaml.safe_load((deployed / "agents/openai.yaml").read_text()) == expected
+    assert safe_load_yaml((deployed / "agents/openai.yaml").read_text()) == expected
     assert "openai:" not in (deployed / "SKILL.md").read_text()
     assert bundled.read_text() == original
     assert run_sync(config_root=root, home=home, check=True) == ()
@@ -191,7 +192,7 @@ def test_portable_starter_compiles_on_a_fresh_home(tmp_path: Path) -> None:
     assert (home / ".config/opencode/agents/reviewer.md").is_file()
     metadata = home / ".agents/skills/project-review/agents/openai.yaml"
     assert (
-        yaml.safe_load(metadata.read_text())["interface"]["display_name"]
+        safe_load_yaml(metadata.read_text())["interface"]["display_name"]
         == "Project review"
     )
     assert run_sync(config_root=root, home=home, check=True) == ()

@@ -20,6 +20,7 @@ from coding_agents_sync import run_sync
 from coding_agents_sync.io import (
     MANAGED_MANIFEST,
     ManagedEntryConflict,
+    safe_load_yaml,
     sync_manifested_entries,
 )
 from coding_agents_sync.ir import applies_to
@@ -68,7 +69,7 @@ def opencode_config(home: Path) -> Any:
 
 
 def frontmatter(path: Path) -> Any:
-    return yaml.safe_load(path.read_text(encoding="utf-8").split("---")[1])
+    return safe_load_yaml(path.read_text(encoding="utf-8").split("---")[1])
 
 
 def existing(home: Path, paths: Iterable[str]) -> list[str]:
@@ -498,6 +499,21 @@ class RejectedSourceTests(SyncCase):
                         ),
                     },
                     "duplicate permission rule",
+                ),
+                (
+                    "a broad allow containing a narrower allow",
+                    permission_files(allow=[["git"], ["npm"], ["git", "status"]]),
+                    "permission rules overlap: allow git contains allow git status",
+                ),
+                (
+                    "an ask containing a narrower allow",
+                    {
+                        **permission_files(allow=[["git", "log", "-p"]]),
+                        "permissions/commands/other.yaml": permission_rules_doc(
+                            ask=[["git", "log"]]
+                        ),
+                    },
+                    "permission rules overlap: ask git log contains allow git log -p",
                 ),
                 (
                     "local fragment repeating a committed rule",
@@ -2799,7 +2815,7 @@ class SourceLoweringTests(SyncCase):
 
                 skill = home / ".agents/skills/explicit"
                 self.assertEqual(
-                    yaml.safe_load((skill / "agents/openai.yaml").read_text()),
+                    safe_load_yaml((skill / "agents/openai.yaml").read_text()),
                     expected,
                 )
                 self.assertIn(

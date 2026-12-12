@@ -14,6 +14,7 @@ from .targets.support import bundled_files
 # Characters that reorder or hide text: bidirectional controls and the tag
 # block, which spells ASCII invisibly. Any other format character is a warning.
 BIDI = frozenset(map(chr, (*range(0x202A, 0x202F), *range(0x2066, 0x206A))))
+NON_ASCII = re.compile(r"[^\x00-\x7f]")
 # A relative Markdown link target, without a scheme, an anchor, or a variable.
 LINK = re.compile(r"\]\((?!#|/|~|\$|<|[a-z][a-z0-9+.-]*:)([^)\s#]+)")
 
@@ -21,7 +22,9 @@ LINK = re.compile(r"\]\((?!#|/|~|\$|<|[a-z][a-z0-9+.-]*:)([^)\s#]+)")
 def _hidden(text: str) -> Iterator[tuple[int, str, bool]]:
     # A leading byte-order mark is an encoding signature, not hidden text.
     for number, line in enumerate(text.removeprefix("\ufeff").splitlines(), 1):
-        for character in line:
+        # Every format character is outside ASCII.
+        for match in NON_ASCII.finditer(line):
+            character = match.group()
             if unicodedata.category(character) != "Cf":
                 continue
             severe = character in BIDI or 0xE0000 <= ord(character) <= 0xE007F

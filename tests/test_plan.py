@@ -1,8 +1,15 @@
+import re
 from pathlib import Path
 
 import pytest
 
-from coding_agents_sync.io import MANAGED_MANIFEST, ManagedEntryConflict
+from coding_agents_sync.io import (
+    MANAGED_MANIFEST,
+    ManagedEntryConflict,
+    entry_hash,
+    tree_hash,
+    write_bytes,
+)
 from coding_agents_sync.output.native import prepare_plan_native
 from coding_agents_sync.output.patches import Operation
 from coding_agents_sync.output.plan import (
@@ -14,6 +21,19 @@ from coding_agents_sync.output.plan import (
 )
 from coding_agents_sync.output.writer import preflight_plan
 from coding_agents_sync.sync import Transaction, reconcile
+
+
+def test_tree_hash_matches_written_tree(tmp_path: Path) -> None:
+    files = {
+        Path("SKILL.md"): b"skill",
+        Path("a-b"): b"sorts between a and a/b",
+        Path("a/b/c.py"): b"nested",
+        Path("a/__pycache__/c.pyc"): b"incidental",
+    }
+    for relative, content in files.items():
+        write_bytes(tmp_path / relative, content)
+
+    assert tree_hash(files) == entry_hash(tmp_path, "dir")
 
 
 def test_plan_rejects_file_collisions(tmp_path: Path) -> None:
@@ -80,6 +100,34 @@ def test_plan_rejects_relative_output_path() -> None:
     plan = Plan(files=(OwnedFile(Path("relative"), b"generated", Path(".")),))
 
     with pytest.raises(ValueError, match="OwnedFile path must be absolute"):
+        preflight_plan(plan)
+
+
+def test_plan_names_the_first_overlapping_path(tmp_path: Path) -> None:
+    plan = Plan(
+        files=(
+            OwnedFile(tmp_path / "a", b"a", tmp_path),
+            OwnedFile(tmp_path / "b", b"b", tmp_path),
+            OwnedFile(tmp_path / "a" / "c", b"c", tmp_path),
+        )
+    )
+    message = (
+        f"Overlapping generated paths: {tmp_path / 'a' / 'c'} and {tmp_path / 'a'}"
+    )
+
+    with pytest.raises(ManagedEntryConflict, match=re.escape(message)):
+        preflight_plan(plan)
+
+
+def test_plan_rejects_native_path_above_portable_output(tmp_path: Path) -> None:
+    output = tmp_path / "dir" / "file"
+    plan = Plan(
+        files=(OwnedFile(output, b"generated", tmp_path),),
+        native_values=(NativeValue("fixture", tmp_path / "dir", ("x",), 1),),
+    )
+    message = f"Overlapping portable and native paths: {output} and {tmp_path / 'dir'}"
+
+    with pytest.raises(ManagedEntryConflict, match=re.escape(message)):
         preflight_plan(plan)
 
 

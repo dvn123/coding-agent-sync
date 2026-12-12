@@ -286,8 +286,30 @@ class CommandPermissions(StrictModel):
                 )
             if rule.reason is not None and bucket != "deny":
                 raise ValueError("only a deny rule carries a reason")
-        for (left_name, left), (right_name, right) in combinations(named, 2):
-            if left.predicates == right.predicates:
+        # Two rules can duplicate or narrow each other only for the same
+        # command, and only when one subcommand starts the other: so when both
+        # have the same first subcommand token, or one has none. Sorting the
+        # pairs keeps combinations(named, 2) order, so the first error
+        # reported does not change.
+        groups: dict[tuple[str, tuple[str, ...]], list[int]] = {}
+        for index, (_, rule) in enumerate(named):
+            groups.setdefault((rule.command, rule.subcommand[:1]), []).append(index)
+        comparable: set[tuple[int, int]] = set()
+        for (command, head), indices in groups.items():
+            comparable.update(combinations(indices, 2))
+            if head:
+                comparable.update(
+                    (min(broad, index), max(broad, index))
+                    for broad in groups.get((command, ()), ())
+                    for index in indices
+                )
+        predicates = [rule.predicates for _, rule in named]
+        for left_index, right_index in sorted(comparable):
+            (left_name, left), (right_name, right) = (
+                named[left_index],
+                named[right_index],
+            )
+            if predicates[left_index] == predicates[right_index]:
                 raise ValueError(
                     f"duplicate permission rule: {left_name} and {right_name} "
                     f"both match {describe_rule(left)}"

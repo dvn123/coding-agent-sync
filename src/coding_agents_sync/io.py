@@ -4,8 +4,9 @@ import os
 import shutil
 import stat
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import yaml
 
@@ -18,7 +19,14 @@ class ManagedEntryConflict(RuntimeError):
     pass
 
 
-class _StrictLoader(yaml.SafeLoader):
+# libyaml's parser when PyYAML was built with it; the same safe constructor.
+if TYPE_CHECKING:
+    _SafeLoader = yaml.SafeLoader
+else:
+    _SafeLoader = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
+
+
+class _StrictLoader(_SafeLoader):
     """A SafeLoader that rejects duplicate and non-scalar mapping keys."""
 
     def construct_mapping(self, node: yaml.MappingNode, deep: bool = False) -> Any:
@@ -40,6 +48,11 @@ class _StrictLoader(yaml.SafeLoader):
 
 def load_yaml(text: str) -> Any:
     return yaml.load(text, Loader=_StrictLoader)
+
+
+def safe_load_yaml(text: str | bytes) -> Any:
+    """`yaml.safe_load`, through libyaml when available."""
+    return yaml.load(text, Loader=_SafeLoader)
 
 
 def split_frontmatter(text: str) -> tuple[str | None, str]:
@@ -110,6 +123,32 @@ def is_incidental(relative: Path) -> bool:
     )
 
 
+def content_hash(content: bytes) -> str:
+    """`entry_hash` of a file holding `content`."""
+    return f"sha256:{hashlib.sha256(content).hexdigest()}"
+
+
+def tree_hash(files: Mapping[Path, bytes]) -> str:
+    """`entry_hash` of a directory holding exactly `files` by relative path,
+    computed without writing it."""
+    contents: dict[Path, bytes | None] = {}
+    for relative, content in files.items():
+        contents[relative] = content
+        for directory in relative.parents[:-1]:
+            contents.setdefault(directory, None)
+    digest = hashlib.sha256()
+    for relative in sorted(contents):
+        if is_incidental(relative):
+            continue
+        content = contents[relative]
+        digest.update(b"d\0" if content is None else b"f\0")
+        digest.update(relative.as_posix().encode())
+        digest.update(b"\0")
+        if content is not None:
+            digest.update(content)
+    return f"sha256:{digest.hexdigest()}"
+
+
 def entry_hash(path: Path, mode: Literal["dir", "file"]) -> str | None:
     if path.is_symlink():
         return None
@@ -121,16 +160,20 @@ def entry_hash(path: Path, mode: Literal["dir", "file"]) -> str | None:
     else:
         if not path.is_dir():
             return None
-        for child in sorted(path.rglob("*"), key=lambda item: item.relative_to(path)):
-            if is_incidental(child.relative_to(path)):
+        children = sorted((child.relative_to(path), child) for child in path.rglob("*"))
+        for relative_path, child in children:
+            if is_incidental(relative_path):
                 continue
-            relative = child.relative_to(path).as_posix().encode()
-            if child.is_symlink():
+            relative = relative_path.as_posix().encode()
+            # One lstat per child: after the symlink check, it answers is_dir
+            # and is_file as following the link would.
+            child_mode = child.lstat().st_mode
+            if stat.S_ISLNK(child_mode):
                 return None
-            digest.update(b"d\0" if child.is_dir() else b"f\0")
+            digest.update(b"d\0" if stat.S_ISDIR(child_mode) else b"f\0")
             digest.update(relative)
             digest.update(b"\0")
-            if child.is_file():
+            if stat.S_ISREG(child_mode):
                 digest.update(child.read_bytes())
     return f"sha256:{digest.hexdigest()}"
 

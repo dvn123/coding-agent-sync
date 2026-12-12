@@ -2,8 +2,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-import yaml
-
+from ..io import safe_load_yaml
 from ..models import SyncContext
 from ..output.plan import Diagnostic, OwnedTree, Plan
 from ..sources import SkillSource, SourceBundle
@@ -27,7 +26,7 @@ SKILL_FILE = Path("SKILL.md")
 def _split(content: bytes) -> tuple[dict[str, Any], str]:
     text = content.decode()
     end = text.index("\n---\n", 4)
-    return yaml.safe_load(text[4:end]), text[end + 5 :]
+    return safe_load_yaml(text[4:end]), text[end + 5 :]
 
 
 def _merge(

@@ -48,6 +48,7 @@ def test_pointer_decoding_and_patch_schema_validation(tmp_path: Path) -> None:
         "scalar-extend": "extend:\n  /x: 1\n",
         "list-overlay": "overlay:\n  /x: [1]\n",
         "overlap": "set:\n  /x: 1\n  /x/y: 2\n",
+        "overlap-apart": "set:\n  /x/y: 1\n  /w: 2\n  /x: 3\n",
         "enabled-not-bool": "enabled: 'no'\nset:\n  /x: 1\n",
     }.items():
         write(tmp_path / name, f"{body}")

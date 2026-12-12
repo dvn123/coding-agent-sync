@@ -9,6 +9,7 @@ import tomlkit
 import yaml
 from pydantic import ConfigDict, Field
 
+from ..io import safe_load_yaml
 from ..ir import applies_to, resolve
 from ..models import SyncContext
 from ..output.plan import Diagnostic, OwnedTree, Plan
@@ -197,7 +198,7 @@ def _tree(
     files, executables = bundled_files(source_dir) if source_dir else ({}, frozenset())
     if explicit_only or openai is not None:
         metadata_path = Path("agents/openai.yaml")
-        metadata = yaml.safe_load(files.get(metadata_path, b"{}"))
+        metadata = safe_load_yaml(files.get(metadata_path, b"{}"))
         if not isinstance(metadata, dict):
             raise ValueError("agents/openai.yaml must contain a mapping")
         for section, fields in (
