@@ -52,9 +52,17 @@ repos:
         files: \.ya?ml$
         exclude: *untouched
         priority: 10
+      - id: just-fmt
+        name: just --fmt
+        entry: just --fmt
+        stage_fixed: true
+        language: system
+        files: (^|/)[Jj]ustfile$
+        pass_filenames: false
+        priority: 10
       - id: biome
         name: biome check
-        entry: biome check --write
+        entry: biome check --write --no-errors-on-unmatched --files-ignore-unknown=true
         stage_fixed: true
         language: system
         files: \.(jsonc?|[cm]?js)$
