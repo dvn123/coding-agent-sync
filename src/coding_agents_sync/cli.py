@@ -15,7 +15,7 @@ from .sync import run_sync
 CHECK_COMMANDS = (
     ("uv", "run", "--locked", "ruff", "format", "--check", "."),
     ("uv", "run", "--locked", "ruff", "check", "."),
-    ("uv", "run", "--locked", "basedpyright"),
+    ("uv", "run", "--locked", "ty", "check"),
     ("uv", "run", "--locked", "pytest"),
 )
 

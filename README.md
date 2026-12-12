@@ -166,7 +166,7 @@ uv run --locked coding-agents-check
 uv build
 ```
 
-The validation command runs Ruff formatting, Ruff linting, BasedPyright, and
+The validation command runs Ruff formatting, Ruff linting, ty, and
 pytest. It does not launch installed coding agents; the
 `coding-agent-capabilities` project does that.
 

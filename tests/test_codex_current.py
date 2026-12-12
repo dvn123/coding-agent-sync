@@ -60,7 +60,7 @@ def test_skill_metadata_merges_and_retires_without_touching_source(
             "future_policy": "keep",
         }
     }
-    expected["interface"] = expected["interface"] | {"brand_color": "#112233"}
+    expected["interface"] = expected["interface"] | {"brand_color": "#112233"}  # ty: ignore[invalid-assignment]
     assert safe_load_yaml((deployed / "agents/openai.yaml").read_text()) == expected
     assert "openai:" not in (deployed / "SKILL.md").read_text()
     assert bundled.read_text() == original

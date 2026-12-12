@@ -400,7 +400,11 @@ class Emitter:
         self.diagnostics.append(Diagnostic("warning", message, source))
 
     def resolve[S, N: BaseModel](
-        self, sources: Iterable[S], native: type[N] = Bare, *, raw: bool = True
+        self,
+        sources: Iterable[S],
+        native: type[N] = Bare,  # ty: ignore[invalid-parameter-default]
+        *,
+        raw: bool = True,
     ) -> list[Resolved[S, N]]:
         resolved, issues = resolve(self.target, sources, native, raw=raw)
         self.diagnostics += issues
@@ -435,7 +439,9 @@ class Emitter:
             self.set(target, (*prefix, key), value)
 
     def commands_as_skills[N: BaseModel](
-        self, sources: SourceBundle, native: type[N] = Bare
+        self,
+        sources: SourceBundle,
+        native: type[N] = Bare,  # ty: ignore[invalid-parameter-default]
     ) -> Iterator[Resolved[Any, N]]:
         """Each command this target serves as a skill. One that a skill already
         names is an error: both would share a directory and answer `/name`."""

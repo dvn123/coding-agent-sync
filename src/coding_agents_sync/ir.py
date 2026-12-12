@@ -103,7 +103,7 @@ def strict_native[T: BaseModel](
 def resolve[S, N: BaseModel](
     target: ToolName,
     sources: Iterable[S],
-    native: type[N] = Bare,
+    native: type[N] = Bare,  # ty: ignore[invalid-parameter-default]
     *,
     raw: bool = True,
 ) -> tuple[list[Resolved[S, N]], list[Diagnostic]]:
