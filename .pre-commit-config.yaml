@@ -36,9 +36,9 @@ repos:
         language: system
         types: [python]
         priority: 11
-      - id: taplo
-        name: taplo fmt
-        entry: taplo fmt
+      - id: tombi
+        name: tombi format
+        entry: tombi format
         stage_fixed: true
         language: system
         files: \.toml$
@@ -70,6 +70,13 @@ repos:
         priority: 10
 
       # Checks.
+      - id: tombi-lint
+        name: tombi lint
+        entry: tombi lint
+        language: system
+        files: \.toml$
+        exclude: *untouched
+        priority: 20
       - id: ty
         name: ty
         entry: uv run --locked ty check
