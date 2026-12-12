@@ -20,12 +20,12 @@ Antigravity native fields; raw files come from
 `config.json`.
 
 `capabilities/targets/test_antigravity_loading.py` and
-`test_antigravity_permissions.py` in the `coding-agent-capabilities` project check the output with the signed-in `agy`.
-They copy the compiled tree into a throwaway repository's `.agents/`, which
-has the same layout, pass the compiled CLI settings through `--settings`,
-which `agy` never saves, and ask the agent what it loaded and what it may
-run. Print mode cannot prompt: an action that would ask is refused and listed
-in `denied_actions`.
+`test_antigravity_permissions.py` in the `coding-agent-capabilities` project
+check the output with the signed-in `agy`. They copy the compiled tree into a
+throwaway repository's `.agents/`, which has the same layout, pass the compiled
+CLI settings through `--settings`, which `agy` never saves, and ask the agent
+what it loaded and what it may run. Print mode cannot prompt: an action that
+would ask is refused and listed in `denied_actions`.
 
 ## Instructions, rules, and skills
 
@@ -72,29 +72,28 @@ creates `mcp_config.json` empty, which the writer reads as an empty object.
 ## Permissions
 
 Antigravity resolves deny over ask over allow, as Claude does, and a
-`PreToolUse` hook can approve, ask, or deny a tool call. So the command and
-file policy is shell-unwrap's hook, registered as `coding-agents` in
-`hooks.json` for `run_command`, `search_web`, and the file tools. The CLI loads it
-(`antigravity.command-policy`); the App reads the same root, but no probe
-drives the App. It reads the command rules as the source writes them, the
-policy, and Claude's permission set for its path rules from
-`hooks/shell-unwrap.json` (`claude.unwrap_policy_file`) and answers as
-Claude's hook does: an allow as `auto_approve`, which still yields to the
-user's own deny and ask rules, an ask as `force_ask`, which prompts past an
-allow rule or an "always allow" grant, and a deny with its reason. A command
-or path no rule decides gets `ask`, which an "always allow" grant still
-passes. A hook that fails blocks the call. No native `command(...)` rule is
-written.
+`PreToolUse` hook can approve, ask, or deny a tool call. So the command and file
+policy is shell-unwrap's hook, registered as `coding-agents` in `hooks.json` for
+`run_command`, `search_web`, and the file tools. The CLI loads it
+(`antigravity.command-policy`); the App reads the same root, but no probe drives
+the App. It reads the command rules as the source writes them, the policy, and
+Claude's permission set for its path rules from `hooks/shell-unwrap.json`
+(`claude.unwrap_policy_file`) and answers as Claude's hook does: an allow as
+`auto_approve`, which still yields to the user's own deny and ask rules, an ask
+as `force_ask`, which prompts past an allow rule or an "always allow" grant, and
+a deny with its reason. A command or path no rule decides gets `ask`, which an
+"always allow" grant still passes. A hook that fails blocks the call. No native
+`command(...)` rule is written.
 
-The hook decides a call of the CLI's `read_file`, `write_file`, or
-`edit_file`, and of the App's `view_file`, `list_dir`, `find_by_name`,
-`grep_search`, `write_to_file`, `replace_file_content`, or
-`multi_replace_file_content`, by the path its argument names, with the Read
-and Edit rules Claude gets. `test_antigravity_permissions.py` drives the
-CLI's three; the App's names and arguments come from Antigravity's hooks
-reference, and no probe drives them. They hold globs, which Antigravity's own file rules do
-not: a rule's target there is an exact path or a directory covering what is
-below it. An undecided `read` or `edit` counts as `allow`.
+The hook decides a call of the CLI's `read_file`, `write_file`, or `edit_file`,
+and of the App's `view_file`, `list_dir`, `find_by_name`, `grep_search`,
+`write_to_file`, `replace_file_content`, or `multi_replace_file_content`, by the
+path its argument names, with the Read and Edit rules Claude gets.
+`test_antigravity_permissions.py` drives the CLI's three; the App's names and
+arguments come from Antigravity's hooks reference, and no probe drives them.
+They hold globs, which Antigravity's own file rules do not: a rule's target
+there is an exact path or a directory covering what is below it. An undecided
+`read` or `edit` counts as `allow`.
 
 The CLI settings carry the rest; the App keeps its own preset:
 

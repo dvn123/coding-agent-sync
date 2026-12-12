@@ -55,8 +55,9 @@ Restart ChatGPT Desktop or start a fresh Codex session after applying.
 ChatGPT Desktop and Codex share the `codex` target and `.codex` paths. Do not
 enable an automatic import as a second writer for the same managed settings.
 Sign in, authorize MCP connections, and review plugin hook trust in the host;
-sync does not copy account state. See [the target reference](docs/targets/codex.md)
-for typed metadata, dependencies, agent controls, model policies, and limits.
+sync does not copy account state. See
+[the target reference](docs/targets/codex.md) for typed metadata, dependencies,
+agent controls, model policies, and limits.
 
 The default configuration root is:
 
@@ -98,13 +99,13 @@ source carries no schema, kind, or id header. A source shares only portable
 intent. Each source may instead use a strict typed native block, or an
 explicitly unvalidated raw native block, under
 `targets.<claude|codex|opencode|pi|antigravity>`. A lossy portable projection
-requires listing the field in `targets.<target>.omit`. Raw target files live under
-`target-config/<target>/raw/` and remain visibly unvalidated.
+requires listing the field in `targets.<target>.omit`. Raw target files live
+under `target-config/<target>/raw/` and remain visibly unvalidated.
 
-Files under `patches.local/` and `mcp.local/` must have mode `0600`. The CLI consumes plain
-YAML patches and does not render templates. Local permission fragments merge
-with committed fragments before validation.
-See [the source schema](docs/source-format.md) and the
+Files under `patches.local/` and `mcp.local/` must have mode `0600`. The CLI
+consumes plain YAML patches and does not render templates. Local permission
+fragments merge with committed fragments before validation. See
+[the source schema](docs/source-format.md) and the
 [target references](docs/targets/) for the supported fields and lowering
 behavior.
 

@@ -70,13 +70,13 @@ and `skills.include_instructions: false` to omit the automatic skills block.
 Skills otherwise inherit from the parent. File paths must exist on the target
 machine; keep machine-specific paths in local-only source artifacts.
 
-Custom agents inherit the parent sandbox and approval policy and cannot
-override them, so agent `sandbox_mode` is rejected: the `codex.agent-tool-gates`
-probe shows a role's `sandbox_mode`, `web_search`, and `features.multi_agent`
-leave the spawned agent unchanged, while `features.shell_tool = false` removes
-its shell tools. A portable agent `deny: [shell]` lowers to that feature. An instruction to avoid
-edits is not an enforced read-only sandbox. Configure the sandbox and approval
-policy on the parent session. See the official
+Custom agents inherit the parent sandbox and approval policy and cannot override
+them, so agent `sandbox_mode` is rejected: the `codex.agent-tool-gates` probe
+shows a role's `sandbox_mode`, `web_search`, and `features.multi_agent` leave
+the spawned agent unchanged, while `features.shell_tool = false` removes its
+shell tools. A portable agent `deny: [shell]` lowers to that feature. An
+instruction to avoid edits is not an enforced read-only sandbox. Configure the
+sandbox and approval policy on the parent session. See the official
 [custom agent schema](https://learn.chatgpt.com/docs/agent-configuration/subagents).
 
 These are local runtime configuration surfaces. They do not provision cloud
@@ -212,12 +212,12 @@ since that profile has no sandbox.
 Typed Codex skill fields are `name`, `description`, `license`, `metadata`, and
 `allowed-tools`. Typed agent fields are `name`, `description`,
 `developer_instructions`, `model`, `model_reasoning_effort`,
-`model_reasoning_summary`, `model_verbosity`, `personality` (`none`,
-`friendly`, `pragmatic`), `service_tier` (a catalog tier id such as `fast` or
-`flex`), `features`, `skills`, and `nickname_candidates`. Codex rejects a role
-file with any other key, so portable `color` is dropped. `targets.codex.raw` is supported for agent TOML
-fields and is visibly unvalidated. Non-equivalent portable skill or agent
-fields require a reasoned omit acknowledgement.
+`model_reasoning_summary`, `model_verbosity`, `personality` (`none`, `friendly`,
+`pragmatic`), `service_tier` (a catalog tier id such as `fast` or `flex`),
+`features`, `skills`, and `nickname_candidates`. Codex rejects a role file with
+any other key, so portable `color` is dropped. `targets.codex.raw` is supported
+for agent TOML fields and is visibly unvalidated. Non-equivalent portable skill
+or agent fields require a reasoned omit acknowledgement.
 
 `patches/codex.yaml` targets `<home>/.codex/config.toml`; it may only use
 pointers disjoint from generated pointers. Raw files below
@@ -225,6 +225,6 @@ pointers disjoint from generated pointers. Raw files below
 generated rules file are reserved. Raw files are byte-preserved and
 manifest-owned.
 
-Codex ownership is pointer plus semantic hash for generated pointers and portable
-manifests for files. Unnamed TOML keys and unmanifested siblings remain
+Codex ownership is pointer plus semantic hash for generated pointers and
+portable manifests for files. Unnamed TOML keys and unmanifested siblings remain
 Codex-owned.

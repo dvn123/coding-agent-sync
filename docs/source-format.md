@@ -79,31 +79,29 @@ empty file is an empty source.
 | Permission rules | `enabled`, `options`, `allow`, `ask`, `deny`. |
 | MCP server | `enabled`, `only`, `command`, `args`, `env`, `url`, `tools`. |
 
-`model-policy.yaml` is a strict compiler input. It names a `default` profile and defines
-named target profiles; a profile without a `model` makes the agent inherit
-the invoking session's model. Each profile may set only `model` and `effort` for
-`claude`, `opencode`, `pi`, and optionally `codex`. Antigravity agents always
-inherit the session's model. Codex effort
-values are model-defined strings; the other profiles use the portable effort
-vocabulary.
-An absent `codex` entry preserves existing native agent model settings. An
-explicit `codex: {}` selects inheritance and owns the model fields, so it
-cannot be combined with native or raw model overrides. A named agent selects a profile with
-`model_policy`; an omitted selector uses `default`. The `inherit` profile emits
-no model or effort pin, except Claude emits its explicit native `model: inherit`
-marker so it follows the parent conversation rather than Claude's model-order
-fallback.
+`model-policy.yaml` is a strict compiler input. It names a `default` profile and
+defines named target profiles; a profile without a `model` makes the agent
+inherit the invoking session's model. Each profile may set only `model` and
+`effort` for `claude`, `opencode`, `pi`, and optionally `codex`. Antigravity
+agents always inherit the session's model. Codex effort values are model-defined
+strings; the other profiles use the portable effort vocabulary. An absent
+`codex` entry preserves existing native agent model settings. An explicit
+`codex: {}` selects inheritance and owns the model fields, so it cannot be
+combined with native or raw model overrides. A named agent selects a profile
+with `model_policy`; an omitted selector uses `default`. The `inherit` profile
+emits no model or effort pin, except Claude emits its explicit native
+`model: inherit` marker so it follows the parent conversation rather than
+Claude's model-order fallback.
 
-`only` is an optional list of target names (`claude`, `codex`, `opencode`,
-`pi`, `antigravity`). Absent or empty means every target that supports the kind receives
-the artifact. A non-empty list restricts emission to those targets: compilers
-skip emit and omit checks for every other target, and any `targets.<name>`
-block outside the list is an error. Prefer `only` when guidance is
-intentionally host-specific; keep `omit` for unavoidable field loss on a
-target that still receives the artifact. Host files (`CLAUDE.md`,
-`AGENTS.md`) are manifested like every other generated
-file, so a global excluded by `only` is pruned, and a hand-written host file
-is refused rather than overwritten.
+`only` is an optional list of target names (`claude`, `codex`, `opencode`, `pi`,
+`antigravity`). Absent or empty means every target that supports the kind
+receives the artifact. A non-empty list restricts emission to those targets:
+compilers skip emit and omit checks for every other target, and any
+`targets.<name>` block outside the list is an error. Prefer `only` when guidance
+is intentionally host-specific; keep `omit` for unavoidable field loss on a
+target that still receives the artifact. Host files (`CLAUDE.md`, `AGENTS.md`)
+are manifested like every other generated file, so a global excluded by `only`
+is pruned, and a hand-written host file is refused rather than overwritten.
 
 `enabled: false` keeps a source in the tree but delivers it nowhere, so the
 next sync removes what it generated; it defaults to `true`. A global, rule,
@@ -197,25 +195,25 @@ provider, so unknown keys there are passthrough by design.
 default, `allow`, or `sandbox`. `allow` lands only where the guard rules still
 outrank it: shell-unwrap, the whole command policy of Claude, Antigravity,
 OpenCode, and Pi, reads it from the `commands` of its `shell-unwrap.json`, and
-Claude also gets a bare `Bash` allow for a command the hook leaves to it. Codex needs an omit for `unmatched: allow`, since it gates an unmatched
-command by sandbox. `sandbox` runs an unmatched command in the target's own
-sandbox without asking, and asks where the target has none: Claude gets no bare
-`Bash` allow but `sandbox.enabled` and `sandbox.autoAllowBashIfSandboxed`, so
-leaving the sandbox needs an allow rule or a prompt; Codex's `on-request`
-already runs an unlisted command in its sandboxed profile, and a native
+Claude also gets a bare `Bash` allow for a command the hook leaves to it. Codex
+needs an omit for `unmatched: allow`, since it gates an unmatched command by
+sandbox. `sandbox` runs an unmatched command in the target's own sandbox without
+asking, and asks where the target has none: Claude gets no bare `Bash` allow but
+`sandbox.enabled` and `sandbox.autoAllowBashIfSandboxed`, so leaving the sandbox
+needs an allow rule or a prompt; Codex's `on-request` already runs an unlisted
+command in its sandboxed profile, and a native
 `default_permissions: :danger-full-access` is an error under `sandbox`;
 Antigravity, OpenCode, and Pi ask. Under `sandbox` an allow rule means a command
-may also run outside the sandbox unasked. There is no `deny`
-value: a blanket command denial is not a policy any target can run under.
-`wrappers`, by default the programs that run their argument as a command
-(`command`, `env`, `nice`, `nohup`, `stdbuf`, `time`, `timeout`, `xargs`),
-carry every ask and deny rule to the command behind them, never a blanket
-allow, so a wrapped allowed command falls to `unmatched`. shell-unwrap sees
-through the wrappers its grammar knows, profilers and the scripts `hyperfine`
-runs included, and reads each ask and deny behind any other declared wrapper,
-right before the command and with the wrapper's arguments between. Codex's
-native prefix rules take every declared wrapper as an alternative first token.
-shell-unwrap peels a program path.
+may also run outside the sandbox unasked. There is no `deny` value: a blanket
+command denial is not a policy any target can run under. `wrappers`, by default
+the programs that run their argument as a command (`command`, `env`, `nice`,
+`nohup`, `stdbuf`, `time`, `timeout`, `xargs`), carry every ask and deny rule to
+the command behind them, never a blanket allow, so a wrapped allowed command
+falls to `unmatched`. shell-unwrap sees through the wrappers its grammar knows,
+profilers and the scripts `hyperfine` runs included, and reads each ask and deny
+behind any other declared wrapper, right before the command and with the
+wrapper's arguments between. Codex's native prefix rules take every declared
+wrapper as an alternative first token. shell-unwrap peels a program path.
 
 `wrappers` maps each wrapper to the options that keep it the same command
 (`timeout: [-k, --kill-after, -s, --signal]`; `*` for every option
@@ -240,22 +238,21 @@ shell-unwrap reads all five from the `shell-unwrap.json` beside each hook; how
 each program reads its arguments is shell-unwrap's own grammar.
 
 `tools` maps `read`, `edit`, `write`, `webfetch`, or `websearch` to `allow`,
-`ask`, or `deny`. Pi gates `write` apart from `edit` and takes each as
-written, but has no web tool, so a web decision other than `allow` needs
-`omit: [tools]` there (`pi.web-tools`). On Claude, OpenCode, and Antigravity
-`edit` and `write` fold onto a single gate: Claude's Edit rules cover every
-file-editing tool, and OpenCode's write tool asks for its `edit` permission. A
-split decision narrows to the stricter side there with a warning. `workspace.allow`,
-`.ask`, and `.deny` contain `/`-absolute or `~/` roots; `workspace.unmatched`
-(`ask`, the default, or `allow`) decides every other directory outside the
-project, and file tools honour it only where `tools` allows them. A denied
-directory's files are denied like secret paths. `workspace.edit_ask` lists
-directories, usually inside an allowed one, whose files are edited only after
-asking while reads stay as the other lists decide; Codex, which cannot ask,
-makes them read-only. `secret_paths` are `**/`
-patterns, matching at any depth, or `~/` home paths; each target receives
-them in every anchor it checks a file by. `secret_names` deny any command
-that mentions them.
+`ask`, or `deny`. Pi gates `write` apart from `edit` and takes each as written,
+but has no web tool, so a web decision other than `allow` needs `omit: [tools]`
+there (`pi.web-tools`). On Claude, OpenCode, and Antigravity `edit` and `write`
+fold onto a single gate: Claude's Edit rules cover every file-editing tool, and
+OpenCode's write tool asks for its `edit` permission. A split decision narrows
+to the stricter side there with a warning. `workspace.allow`, `.ask`, and
+`.deny` contain `/`-absolute or `~/` roots; `workspace.unmatched` (`ask`, the
+default, or `allow`) decides every other directory outside the project, and file
+tools honour it only where `tools` allows them. A denied directory's files are
+denied like secret paths. `workspace.edit_ask` lists directories, usually inside
+an allowed one, whose files are edited only after asking while reads stay as the
+other lists decide; Codex, which cannot ask, makes them read-only.
+`secret_paths` are `**/` patterns, matching at any depth, or `~/` home paths;
+each target receives them in every anchor it checks a file by. `secret_names`
+deny any command that mentions them.
 
 The decisions each target can carry for a `tools` entry, by its own rules or
 through shell-unwrap; any other needs `omit: [tools]` on that target. The
@@ -271,38 +268,37 @@ table is `TOOL_DECISIONS` in `src/coding_agents_sync/limits.py`.
 
 A command rule is a token sequence: a string, split on whitespace, or a YAML
 list of literal tokens. A bare entry (`- git status`) allows, asks, or denies
-that prefix. A mapping sets `prefix` or `exact`, where an exact rule matches
-the sequence with nothing after it, and may add `tail`, token sequences that
-match after the head, or `text`, literal substrings, plus a deny's `reason`.
-In every rule string, `{a,b}` expands to its alternatives as a shell expands
-braces, so `gh pr {list,view}` is two rules and
-`tail: ['{-X,--method} {POST,PUT}']` is four sequences. Whitespace around an
-alternative is dropped, so a long group may wrap onto the next line. Tokens are portable
-literal argv tokens. A token may start with `~/` to name a path below the home
-directory. shell-unwrap matches it however the command spells that path
-(`~/`, `$HOME/`, or absolute), and Codex's prefix rules hold the `~/` and the
-absolute spelling. shell-unwrap matches words with their quoting removed, so a
-quoted token needs no rule of its own. A token holds no colon, so a drive
-path such as `C:/` cannot be written; the one exception is the command `:`,
-the shell's no-op builtin.
+that prefix. A mapping sets `prefix` or `exact`, where an exact rule matches the
+sequence with nothing after it, and may add `tail`, token sequences that match
+after the head, or `text`, literal substrings, plus a deny's `reason`. In every
+rule string, `{a,b}` expands to its alternatives as a shell expands braces, so
+`gh pr {list,view}` is two rules and `tail: ['{-X,--method} {POST,PUT}']` is
+four sequences. Whitespace around an alternative is dropped, so a long group may
+wrap onto the next line. Tokens are portable literal argv tokens. A token may
+start with `~/` to name a path below the home directory. shell-unwrap matches it
+however the command spells that path (`~/`, `$HOME/`, or absolute), and Codex's
+prefix rules hold the `~/` and the absolute spelling. shell-unwrap matches words
+with their quoting removed, so a quoted token needs no rule of its own. A token
+holds no colon, so a drive path such as `C:/` cannot be written; the one
+exception is the command `:`, the shell's no-op builtin.
 
 An ask or deny with a subcommand also matches any options between the program
 and the subcommand (`git -C repo push` for `git push`). An allow carries over
-only the options that pick where or how a command runs: the compiler's table
-for well-known CLIs (`git -C`, `kubectl --context`, `gcloud --project`), plus
-the `options` a fragment declares for its own tools. A command's `options` have
-one home. Spellings that change nothing a rule decides are not written as
-rules: shell-unwrap reads a bundled or joined flag (`-fu`, `--method=POST`,
-`-XPOST`) in each of its readings, peels wrappers and program paths, and carries
-an allow over a harmless assignment such as `GIT_EDITOR=true`. Every target
-runs it for denies, and Claude and the whole-policy hosts for asks too. A `text` predicate matches as a substring anywhere after the command, so
-a leading or trailing space in it anchors the match to a token boundary:
-`' -T'` matches `curl -T f` but not `-H Content-Type`. A deny rule
-may carry a one-line `reason`, what the agent should run instead; it is not a
-predicate. Claude and Antigravity deliver it through the shell-unwrap hook,
-OpenCode through the shell-unwrap plugin, Pi through the shell-unwrap
-extension, and Codex as the forbidden rule's `justification` and through the
-shell-unwrap hook.
+only the options that pick where or how a command runs: the compiler's table for
+well-known CLIs (`git -C`, `kubectl --context`, `gcloud --project`), plus the
+`options` a fragment declares for its own tools. A command's `options` have one
+home. Spellings that change nothing a rule decides are not written as rules:
+shell-unwrap reads a bundled or joined flag (`-fu`, `--method=POST`, `-XPOST`)
+in each of its readings, peels wrappers and program paths, and carries an allow
+over a harmless assignment such as `GIT_EDITOR=true`. Every target runs it for
+denies, and Claude and the whole-policy hosts for asks too. A `text` predicate
+matches as a substring anywhere after the command, so a leading or trailing
+space in it anchors the match to a token boundary: `' -T'` matches `curl -T f`
+but not `-H Content-Type`. A deny rule may carry a one-line `reason`, what the
+agent should run instead; it is not a predicate. Claude and Antigravity deliver
+it through the shell-unwrap hook, OpenCode through the shell-unwrap plugin, Pi
+through the shell-unwrap extension, and Codex as the forbidden rule's
+`justification` and through the shell-unwrap hook.
 
 ```yaml
 options:
@@ -326,9 +322,10 @@ lossy predicate combinations are errors.
 ### MCP servers
 
 Each `mcp/<id>.yaml` or `mcp.local/<id>.yaml` declares one server, registered
-under its file name by every target it applies to. A local server sets `command` with optional `args` and
-`env`; a remote one sets `url`. `targets.<target>.native.command` replaces the
-command for one target, such as an absolute path.
+under its file name by every target it applies to. A local server sets `command`
+with optional `args` and `env`; a remote one sets `url`.
+`targets.<target>.native.command` replaces the command for one target, such as
+an absolute path.
 
 `tools` maps an exact tool name to `allow`, `ask`, or `deny`. A tool it does
 not name follows the target's own default and any patch rule.
@@ -472,15 +469,15 @@ be mode `0600`. The named patch surfaces are:
 | `antigravity-app` | `<home>/.gemini/config/config.json` |
 | `grok` | `<home>/.grok/config.toml` |
 
-Patches operate on named JSON/TOML pointers and preserve unnamed native
-fields. A top-level `enabled: false` makes a patch write nothing, so the
-values it recorded retire as if its file were gone. A patch cannot overlap a portable file or a raw file. It may
-contribute to a generated pointer only where the contribution is unambiguous:
-a `set` that agrees with the generated value, an `extend` onto a generated
-list, or an `overlay` onto a generated map. Every other overlap, including an
-ancestor or descendant pointer, is a clash and is rejected. Target compilers
-additionally enforce their own exclusions, such as OpenCode's command-policy
-exclusion.
+Patches operate on named JSON/TOML pointers and preserve unnamed native fields.
+A top-level `enabled: false` makes a patch write nothing, so the values it
+recorded retire as if its file were gone. A patch cannot overlap a portable file
+or a raw file. It may contribute to a generated pointer only where the
+contribution is unambiguous: a `set` that agrees with the generated value, an
+`extend` onto a generated list, or an `overlay` onto a generated map. Every
+other overlap, including an ancestor or descendant pointer, is a clash and is
+rejected. Target compilers additionally enforce their own exclusions, such as
+OpenCode's command-policy exclusion.
 
 ## Ownership and publication
 
@@ -490,13 +487,13 @@ schemas. It performs global preflight, validates path and pointer collisions,
 reconciles manifests and native semantic hashes, writes portable and native
 content atomically, then publishes manifests last.
 
-Portable manifests preserve unmanifested siblings and refuse to claim or
-replace modified output. Native ownership is recorded per pointer in
+Portable manifests preserve unmanifested siblings and refuse to claim or replace
+modified output. Native ownership is recorded per pointer in
 `config_root/.coding-agents-native.json`: a generated list owns its own entries
-and keeps foreign ones ahead of them; any other value is owned whole by
-semantic hash, and a modified or differing existing value is refused. A value a
-patch's `set` or `replace` writes is recorded as `patched` by its hash: the
-patch overwrites it on every sync, and once no patch writes the pointer, the
-next sync deletes the value if it still holds that hash and leaves an edited
-one to the native tool. Unnamed pointers remain native-tool-owned. A failed preflight
-makes no generated writes.
+and keeps foreign ones ahead of them; any other value is owned whole by semantic
+hash, and a modified or differing existing value is refused. A value a patch's
+`set` or `replace` writes is recorded as `patched` by its hash: the patch
+overwrites it on every sync, and once no patch writes the pointer, the next sync
+deletes the value if it still holds that hash and leaves an edited one to the
+native tool. Unnamed pointers remain native-tool-owned. A failed preflight makes
+no generated writes.

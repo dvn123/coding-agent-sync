@@ -45,19 +45,19 @@ Named agents resolve `model_policy` before rendering. A profile with a model
 emits it and its `reasoningEffort`; one without emits neither, so the agent
 inherits the invoking primary agent's model and effort.
 
-OpenCode matches a shell rule against a command node's raw text, so no rule
-list can cover `timeout 30 rm`, `FOO=1 rm`, or `/bin/rm`. The compiler writes
-no other shell rule than `shell * ask` and installs shell-unwrap's OpenCode
-plugin (<https://github.com/dvn123/shell-unwrap>, `dist/opencode/shell-unwrap.js`
-in its checkout) whenever it emits permissions. The plugin hooks
+OpenCode matches a shell rule against a command node's raw text, so no rule list
+can cover `timeout 30 rm`, `FOO=1 rm`, or `/bin/rm`. The compiler writes no
+other shell rule than `shell * ask` and installs shell-unwrap's OpenCode plugin
+(<https://github.com/dvn123/shell-unwrap>, `dist/opencode/shell-unwrap.js` in
+its checkout) whenever it emits permissions. The plugin hooks
 `permission.evaluate` and answers every shell evaluation with the binary's
 decision for the commands OpenCode found: allow, ask, or deny with the rule's
-reason. The binary sits at `<home>/.config/opencode/shell-unwrap`, one
-directory above the plugin, beside `shell-unwrap.json`, which holds the
-command rules as the source writes them, the policy, and Claude's permission
-set for its path rules (`claude.unwrap_policy_file`). OpenCode's own deny, such as an agent that denies
-shell, never reaches the plugin and stands. Any other native shell rule of an
-agent or session is replaced by the binary's decision. The plugin denies a
+reason. The binary sits at `<home>/.config/opencode/shell-unwrap`, one directory
+above the plugin, beside `shell-unwrap.json`, which holds the command rules as
+the source writes them, the policy, and Claude's permission set for its path
+rules (`claude.unwrap_policy_file`). OpenCode's own deny, such as an agent that
+denies shell, never reaches the plugin and stands. Any other native shell rule
+of an agent or session is replaced by the binary's decision. The plugin denies a
 command when the binary cannot run, so the guards fail closed. The peel exists
 once, in shell-unwrap's Go binary, which the Claude, Codex, and Antigravity
 hooks and the Pi extension share, and the audit asks it for its spellings. The
@@ -84,13 +84,12 @@ keeps OpenCode's effect. With that flag a session's working directory can also
 move away from the location the plugin resolves relative paths against.
 `webfetch` and `websearch` keep their native `*` rules.
 
-`patches/opencode.yaml` targets
-`<home>/.config/opencode/opencode.json`. Patches preserve unnamed fields and
-may contribute to a generated pointer where the contribution does not clash,
-including adding read, edit, or external-directory rules, which stand where
-the path rules do not deny. They cannot contribute command policy. Raw files below `target-config/opencode/raw/`
-mirror below the OpenCode root; `opencode.json` is reserved for pointer
-reconciliation.
+`patches/opencode.yaml` targets `<home>/.config/opencode/opencode.json`. Patches
+preserve unnamed fields and may contribute to a generated pointer where the
+contribution does not clash, including adding read, edit, or external-directory
+rules, which stand where the path rules do not deny. They cannot contribute
+command policy. Raw files below `target-config/opencode/raw/` mirror below the
+OpenCode root; `opencode.json` is reserved for pointer reconciliation.
 
 Generated files use portable manifests; generated native values use pointer
 plus semantic-hash ownership in `config_root/.coding-agents-native.json`.
