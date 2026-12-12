@@ -1,5 +1,5 @@
-# Keeps hand-made layout: blank lines and the line breaks of folded (>) blocks survive.
 doublestar: true
+line_ending: lf
 formatter:
   type: basic
   retain_line_breaks: true

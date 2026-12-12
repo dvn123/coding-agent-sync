@@ -13,10 +13,14 @@
     "lineWidth": 120
   },
   "linter": {
-    "enabled": false
+    "enabled": true
   },
   "assist": {
-    "enabled": false
+    "actions": {
+      "source": {
+        "organizeImports": "on"
+      }
+    }
   },
   "markdown": {
     "formatter": {
