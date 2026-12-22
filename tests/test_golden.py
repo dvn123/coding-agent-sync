@@ -14,7 +14,7 @@ import pytest
 from inline_snapshot import external_file, snapshot
 
 from coding_agents_sync import run_sync
-from coding_agents_sync.targets import codex, permissions
+from coding_agents_sync.targets import codex, opencode, permissions, pi
 
 FIXTURE_ROOT = Path(__file__).parent / "fixtures/config_root"
 GOLDEN = Path(__file__).parent / "golden"
@@ -25,15 +25,15 @@ PI_MANIFEST = "home/.pi/agent/.coding-agents-managed.json"
 
 
 @pytest.fixture(autouse=True)
-def placeholder_binary(
+def placeholder_bundles(
     tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Install a placeholder for the shell-unwrap binary, whose bytes and so
-    manifest hashes depend on the Go that builds it; `test_sync` installs the
-    real one."""
-    binary = tmp_path_factory.mktemp("unwrap") / permissions.UNWRAP_NAME
-    binary.write_text(PLACEHOLDER)
-    monkeypatch.setattr(permissions, "unwrap_binary_path", lambda: binary)
+    """Keep external build hashes out of the manifests. test_sync checks real bytes."""
+    bundle = tmp_path_factory.mktemp("unwrap") / permissions.UNWRAP_NAME
+    bundle.write_text(PLACEHOLDER)
+    monkeypatch.setattr(permissions, "unwrap_binary_path", lambda: bundle)
+    monkeypatch.setattr(opencode, "UNWRAP_PLUGIN", bundle)
+    monkeypatch.setattr(pi, "UNWRAP_EXTENSION", bundle)
 
 
 def compiled_tree(tmp_path: Path) -> dict[str, str]:
@@ -48,14 +48,8 @@ def compiled_tree(tmp_path: Path) -> dict[str, str]:
     outputs["config/.coding-agents-native.json"] = (
         config_root / ".coding-agents-native.json"
     )
-    # The shell-unwrap bundles are copied byte for byte, which
-    # `test_sync` checks; the golden tree pins only where they land.
     texts = {
-        name: PLACEHOLDER
-        if name.endswith(
-            ("/shell-unwrap", "/shell-unwrap.js", "/shell-unwrap/index.js")
-        )
-        else path.read_text().replace(str(tmp_path), "<tmp>")
+        name: path.read_text().replace(str(tmp_path), "<tmp>")
         for name, path in sorted(outputs.items())
     }
     # Hashes of values that hold the temporary path change on every run; the
