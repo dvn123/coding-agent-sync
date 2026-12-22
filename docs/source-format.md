@@ -315,6 +315,11 @@ deny:
     reason: use --force-with-lease
 ```
 
+For help on a command that can write, use an exact invocation such as
+`- exact: tool publish --help`. An allow with a standalone `--help` alternative
+in `tail` or `text` is rejected: in `tool publish --name --help`, the parser
+may take `--help` as the name and publish.
+
 Fragments are merged before validation. Duplicate rules, contradictory
 containment, duplicate option vocabularies, shell syntax, wildcard tokens, and
 lossy predicate combinations are errors.

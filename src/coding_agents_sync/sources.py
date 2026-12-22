@@ -286,6 +286,14 @@ class CommandPermissions(StrictModel):
                 )
             if rule.reason is not None and bucket != "deny":
                 raise ValueError("only a deny rule carries a reason")
+            if bucket == "allow" and (
+                ("--help",) in rule.tail
+                or any(text.strip() == "--help" for text in rule.text)
+            ):
+                raise ValueError(
+                    f"allow {describe_rule(rule)} can match --help as an option value; "
+                    "use an exact help command"
+                )
         # Two rules can duplicate or narrow each other only for the same
         # command, and only when one subcommand starts the other: so when both
         # have the same first subcommand token, or one has none. Sorting the

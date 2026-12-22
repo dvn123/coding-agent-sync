@@ -547,6 +547,20 @@ class RejectedSourceTests(SyncCase):
                     "Extra inputs are not permitted",
                 ),
                 (
+                    "help flag anywhere in an allowed tail",
+                    permission_files(
+                        allow=[{"prefix": "tool run", "tail": ["--help"]}]
+                    ),
+                    "use an exact help command",
+                ),
+                (
+                    "help flag as allowed text",
+                    permission_files(
+                        allow=[{"prefix": "tool run", "text": [" --help"]}]
+                    ),
+                    "use an exact help command",
+                ),
+                (
                     "reason on an allow",
                     permission_files(allow=[{"prefix": ["fd"], "reason": "no"}]),
                     "only a deny",
